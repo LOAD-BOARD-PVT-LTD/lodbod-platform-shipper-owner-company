@@ -1,0 +1,30 @@
+services:
+  lodbod-web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - BACKEND_DRIVER=${BACKEND_DRIVER:-mock}
+      - LEGACY_API_BASE_URL=${LEGACY_API_BASE_URL:-https://api.example.lodbod.com}
+      - RUST_API_BASE_URL=${RUST_API_BASE_URL:-http://127.0.0.1:3100}
+      - RUST_WS_BASE_URL=${RUST_WS_BASE_URL:-ws://127.0.0.1:3100/ws}
+      - LEGACY_WS_BASE_URL=${LEGACY_WS_BASE_URL:-wss://api.example.lodbod.com}
+      - OSM_REVERSE_GEOCODE_URL=${OSM_REVERSE_GEOCODE_URL:-https://osm.lodbod.com/reverse}
+      - MAP_TILE_URL=${MAP_TILE_URL:-https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png}
+      - MAX_UPLOAD_FILES=${MAX_UPLOAD_FILES:-10}
+      - SESSION_COOKIE_SECRET=${SESSION_COOKIE_SECRET:-lodbod-dev-session-secret-change-in-production-32chars}
+      - SESSION_COOKIE_SECURE=${SESSION_COOKIE_SECURE:-false}
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

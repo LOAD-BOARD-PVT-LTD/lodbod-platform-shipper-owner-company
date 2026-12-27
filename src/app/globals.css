@@ -1,0 +1,23 @@
+@import "tailwindcss";
+
+:root {
+  --lodbod-primary: #ea5a29;
+  --lodbod-secondary: #f75d2d;
+  --lodbod-success: #1a9c46;
+  --lodbod-danger: #dd283d;
+  --lodbod-bg: #f7f8f9;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--lodbod-bg);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.lodbod-map-pin {
+  background: transparent;
+  border: none;
+}
