@@ -44,6 +44,8 @@ import { color } from "@/core/theme/tokens";
 import MapCanvas, { haversineMeters } from "@/features/shared/components/MapCanvas";
 import NepaliDateInput from "@/features/shared/components/NepaliDateInput";
 import PageHeader from "@/features/shared/components/PageHeader";
+import { normalizeVehicleType } from "@/features/fleet/api/fleetNormalizers";
+import { unwrapList } from "@/features/users-roles/utils";
 import { bffFetch, bffProxy } from "@/features/shared/utils/bffClient";
 import { SHIPMENT_MATERIALS, SHIPMENT_NATURES, formatNpr } from "./constants";
 import { appMessage as message } from "@/core/theme/feedback";
@@ -132,17 +134,25 @@ export function OrderCreateWizard({
   // Fallback client load if Server Component preload returned empty
   useEffect(() => {
     if (units.length === 0) {
-      bffFetch<UnitOption[]>("reference/units").then((res) => {
-        if (res.success && Array.isArray(res.data) && res.data.length > 0) {
-          setUnits(res.data);
-          setUnitId(res.data[0].unitId);
+      bffFetch<unknown>("reference/units").then((res) => {
+        if (res.success && res.data) {
+          const list = unwrapList<UnitOption>(res.data, ["items", "units", "data"]);
+          if (list.length > 0) {
+            setUnits(list);
+            setUnitId(list[0].unitId);
+          }
         }
       });
     }
     if (vehicleTypes.length === 0) {
-      bffFetch<VehicleType[]>("reference/vehicle-types").then((res) => {
-        if (res.success && Array.isArray(res.data) && res.data.length > 0) {
-          setVehicleTypes(res.data);
+      bffFetch<unknown>("reference/vehicle-types").then((res) => {
+        if (res.success && res.data) {
+          const list = unwrapList<unknown>(res.data, ["items", "vehicleTypes", "data"]).map(
+            normalizeVehicleType
+          );
+          if (list.length > 0) {
+            setVehicleTypes(list);
+          }
         }
       });
     }

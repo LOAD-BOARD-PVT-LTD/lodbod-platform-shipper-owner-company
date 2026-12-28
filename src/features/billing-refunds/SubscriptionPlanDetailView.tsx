@@ -9,6 +9,7 @@ import { useAppStore } from "@/core/store/useAppStore";
 import PageHeader from "@/features/shared/components/PageHeader";
 import { bffProxy } from "@/features/shared/utils/bffClient";
 import { unwrapList } from "@/features/users-roles/utils";
+import { normalizeSubscriptionPlan } from "./billingNormalizers";
 import { appMessage as message } from "@/core/theme/feedback";
 
 type PriceRow = SubscriptionPlanDto["prices"][number] & { isRefundable?: boolean };
@@ -25,9 +26,11 @@ export function SubscriptionPlanDetailView({ planId }: { planId: string }) {
     const load = async () => {
       setLoading(true);
       try {
-        const res = await bffProxy<SubscriptionPlanDto[]>("subscription/subscription-plans");
+        const res = await bffProxy<unknown>("subscription/subscription-plans");
         if (res.success && res.data) {
-          const plans = unwrapList<SubscriptionPlanDto>(res.data, ["plans"]);
+          const plans = unwrapList<unknown>(res.data, ["plans", "items", "data"]).map(
+            normalizeSubscriptionPlan
+          );
           const found =
             plans.find((p) => String(p.planId) === String(planId)) ?? plans[0] ?? null;
           setPlan(found);

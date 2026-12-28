@@ -12,13 +12,13 @@ import { Alert,
 import type { ColumnsType } from "antd/es/table";
 import { useRouter } from "next/navigation";
 import { hasPermission } from "@/core/auth/rbac";
-import type { DriverDto, VehicleOwnerDto } from "@/core/contracts/domain";
 import { useAppStore } from "@/core/store/useAppStore";
 import ConfirmModal from "@/features/shared/components/ConfirmModal";
 import DataTable from "@/features/shared/components/DataTable";
 import PageHeader from "@/features/shared/components/PageHeader";
 import { bffProxy } from "@/features/shared/utils/bffClient";
 import { exportRowsToExcel } from "@/features/shared/utils/exportExcel";
+import { normalizeDriver, normalizeVehicleOwner } from "./normalizers";
 import { formatDateTime, unwrapList } from "./utils";
 import { appMessage as message } from "@/core/theme/feedback";
 
@@ -53,15 +53,17 @@ export function UserDeleteRequestView() {
   const fetchRequests = useCallback(async () => {
     try {
       const [ownerRes, driverRes] = await Promise.all([
-        bffProxy<VehicleOwnerDto[]>("auth/vehicle-owners", {
+        bffProxy<unknown>("auth/vehicle-owners", {
           query: { deletionRequested: true },
         }),
-        bffProxy<DriverDto[]>("users/driver", {
+        bffProxy<unknown>("users/drivers", {
           query: { deletionRequested: true },
         }),
       ]);
       if (ownerRes.success && ownerRes.data) {
-        const list = unwrapList<VehicleOwnerDto>(ownerRes.data, ["vehicleOwners"]);
+        const list = unwrapList<unknown>(ownerRes.data, ["vehicleOwners", "data", "items"]).map(
+          normalizeVehicleOwner
+        );
         setOwners(
           list.map((o) => ({
             id: o.vehicleOwnerId,
@@ -77,7 +79,9 @@ export function UserDeleteRequestView() {
         );
       }
       if (driverRes.success && driverRes.data) {
-        const list = unwrapList<DriverDto>(driverRes.data, ["drivers"]);
+        const list = unwrapList<unknown>(driverRes.data, ["drivers", "data", "items"]).map(
+          normalizeDriver
+        );
         setDrivers(
           list.map((d) => ({
             id: d.driverId,

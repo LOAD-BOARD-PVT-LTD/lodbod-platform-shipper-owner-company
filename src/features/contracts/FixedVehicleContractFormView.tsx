@@ -20,6 +20,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import type { ContractDto, VehicleDto } from "@/core/contracts/domain";
 import NepaliDateInput from "@/features/shared/components/NepaliDateInput";
 import PageHeader from "@/features/shared/components/PageHeader";
+import { normalizeVehicle } from "@/features/fleet/api/fleetNormalizers";
+import { unwrapList } from "@/features/users-roles/utils";
 import { bffProxy } from "@/features/shared/utils/bffClient";
 import RichTextEditor from "./RichTextEditor";
 import { appMessage as message } from "@/core/theme/feedback";
@@ -68,22 +70,32 @@ export function FixedVehicleContractFormView({ mode }: { mode: "add" | "edit" })
 
         if (!active) return;
 
-        if (vehRes.success && Array.isArray(vehRes.data)) {
-          setVehicles(vehRes.data);
+        const vehList =
+          vehRes.success && vehRes.data
+            ? unwrapList<unknown>(vehRes.data, ["items", "vehicles", "data"]).map(
+                normalizeVehicle
+              )
+            : [];
+        if (vehList.length > 0) {
+          setVehicles(vehList);
         }
 
-        if (mode === "edit" && contractsRes?.success && Array.isArray(contractsRes.data)) {
-          const fixedList = contractsRes.data.filter(
+        const contractList =
+          mode === "edit" && contractsRes?.success && contractsRes.data
+            ? unwrapList<ContractDto>(contractsRes.data, ["items", "contracts", "data"])
+            : [];
+        if (mode === "edit" && contractList.length > 0) {
+          const fixedList = contractList.filter(
             (c) => c.contractType === "FIXED_VEHICLE"
           );
           let target: ContractDto | undefined;
           if (idParam) {
             target =
               fixedList.find((c) => String(c.contractId) === idParam) ??
-              contractsRes.data.find((c) => String(c.contractId) === idParam);
+              contractList.find((c) => String(c.contractId) === idParam);
           } else {
             // Graceful fallback when ?id= is omitted
-            target = fixedList[0] ?? contractsRes.data[0];
+            target = fixedList[0] ?? contractList[0];
             setMissingIdFallback(true);
           }
 
@@ -95,7 +107,7 @@ export function FixedVehicleContractFormView({ mode }: { mode: "add" | "edit" })
               partyName: target.partyName,
               rateAmount: target.rateAmount ?? 145000,
               notes: target.notes ?? "",
-              vehicleNumbers: vehRes.data?.slice(0, target.totalVehicles ?? 1).map((v) => v.vehicleId) ?? [],
+              vehicleNumbers: vehList.slice(0, target.totalVehicles ?? 1).map((v) => v.vehicleId),
             });
             if (target.notes) {
               setTemplate(

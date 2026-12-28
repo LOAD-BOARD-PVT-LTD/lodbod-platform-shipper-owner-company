@@ -21,6 +21,8 @@ import { color } from "@/core/theme/tokens";
 import DataTable from "@/features/shared/components/DataTable";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
+import { normalizeDriver } from "@/features/users-roles/normalizers";
+import { unwrapList } from "@/features/users-roles/utils";
 import { fleetApi } from "../../api/fleetApi";
 import { formatDualDate } from "../../utils/plateNumber";
 import { appMessage as message } from "@/core/theme/feedback";
@@ -41,8 +43,10 @@ export function TqmsDriverListView() {
     setLoading(true);
     try {
       const res = await fleetApi.listDrivers({ page: 1, limit: 100 });
-      if (res.success && Array.isArray(res.data)) {
-        setDrivers(res.data);
+      if (res.success && res.data) {
+        setDrivers(
+          unwrapList<unknown>(res.data, ["drivers", "data", "items"]).map(normalizeDriver)
+        );
       }
     } finally {
       setLoading(false);
@@ -54,8 +58,10 @@ export function TqmsDriverListView() {
     (async () => {
       try {
         const res = await fleetApi.listDrivers({ page: 1, limit: 100 });
-        if (active && res.success && Array.isArray(res.data)) {
-          setDrivers(res.data);
+        if (active && res.success && res.data) {
+          setDrivers(
+            unwrapList<unknown>(res.data, ["drivers", "data", "items"]).map(normalizeDriver)
+          );
         }
       } finally {
         if (active) setLoading(false);
@@ -260,7 +266,6 @@ export function TqmsDriverListView() {
         okButtonProps={{ danger: actionTarget?.action === "REJECT" }}
         okText={actionTarget?.action === "APPROVE" ? "Verify" : "Reject"}
         centered
-        forceRender
       >
         <Form form={form} layout="vertical" style={{ marginTop: 12 }}>
           <p>

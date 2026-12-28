@@ -3,8 +3,9 @@ import { getActiveBackendDriver, getRestAdapter } from "@/core/adapters/factory"
 import { getAuthenticatedBffContext } from "@/core/auth/bffSessionHelper";
 import { normalizeUserProfile } from "@/core/auth/normalizeAuth";
 import { sessionStore } from "@/core/auth/session";
+import { unwrapList } from "@/features/users-roles/utils";
 import type { BootstrapPayload, UserProfile } from "@/core/contracts/auth";
-import type { NotificationDto, VehicleDto } from "@/core/contracts/domain";
+import type { VehicleDto } from "@/core/contracts/domain";
 
 export const loadBootstrapData = cache(async (): Promise<BootstrapPayload | null> => {
   const ctx = await getAuthenticatedBffContext();
@@ -17,7 +18,7 @@ export const loadBootstrapData = cache(async (): Promise<BootstrapPayload | null
     adapter.request<undefined, unknown>("GET", "auth/profile", {
       ctx: { accessToken: ctx.accessToken },
     }),
-    adapter.request<undefined, { items?: NotificationDto[]; unreadCount?: number } | NotificationDto[]>(
+    adapter.request<undefined, unknown>(
       "GET",
       "notification/v2",
       {
@@ -25,7 +26,7 @@ export const loadBootstrapData = cache(async (): Promise<BootstrapPayload | null
         ctx: { accessToken: ctx.accessToken },
       }
     ),
-    adapter.request<undefined, VehicleDto[]>("GET", "vehicle", {
+    adapter.request<undefined, unknown>("GET", "vehicle", {
       query: { status: "PENDING", page: 1, limit: 50 },
       ctx: { accessToken: ctx.accessToken },
     }),
@@ -42,19 +43,25 @@ export const loadBootstrapData = cache(async (): Promise<BootstrapPayload | null
 
   let unreadNotifications = 0;
   if (notifRes.success && notifRes.data) {
-    if (Array.isArray(notifRes.data)) {
-      unreadNotifications = notifRes.data.filter((n) => !n.isRead).length;
-    } else {
-      unreadNotifications =
-        notifRes.data.unreadCount ??
-        (notifRes.data.items?.filter((n) => !n.isRead).length ?? 0);
-    }
+    const rawNotif = notifRes.data as Record<string, unknown>;
+    const list = unwrapList<Record<string, unknown>>(notifRes.data, ["items", "notifications", "data"]);
+    const rawUnread = rawNotif.unreadCount ?? rawNotif.unread_count;
+    unreadNotifications =
+      typeof rawUnread === "number" && Number.isFinite(rawUnread)
+        ? rawUnread
+        : list.filter((n) => !(n.isRead ?? n.is_read ?? n.seen ?? false)).length;
   }
 
-  const pendingVehicleCount =
-    pendingVehRes.success && Array.isArray(pendingVehRes.data)
-      ? pendingVehRes.meta?.total ?? pendingVehRes.data.length
-      : 0;
+  const pendingVehicles = pendingVehRes.success ? unwrapList<VehicleDto>(pendingVehRes.data, ["items", "vehicles", "data"]) : [];
+  const pendingVehObj =
+    pendingVehRes.data && typeof pendingVehRes.data === "object"
+      ? (pendingVehRes.data as Record<string, unknown>)
+      : null;
+  const pendingVehTotal =
+    pendingVehRes.meta?.total ??
+    (typeof pendingVehObj?.total === "number" ? pendingVehObj.total : undefined) ??
+    pendingVehicles.length;
+  const pendingVehicleCount = pendingVehRes.success ? pendingVehTotal : 0;
 
   const wsUrl =
     driver === "rust"

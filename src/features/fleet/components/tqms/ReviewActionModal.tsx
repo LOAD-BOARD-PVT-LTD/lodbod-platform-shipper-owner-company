@@ -65,7 +65,6 @@ function ReviewActionModalContent({
   return (
     <Modal
       open={open}
-      forceRender
       title={title}
       onCancel={onCancel}
       onOk={() => void handleOk()}

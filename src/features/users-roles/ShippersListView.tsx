@@ -13,20 +13,22 @@ import { Button,
 import type { ColumnsType } from "antd/es/table";
 import { useRouter } from "next/navigation";
 import { hasPermission } from "@/core/auth/rbac";
-import type { ShipperDto } from "@/core/contracts/domain";
 import { useAppStore } from "@/core/store/useAppStore";
 import DataTable from "@/features/shared/components/DataTable";
 import FilterDrawer from "@/features/shared/components/FilterDrawer";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
+import { extractListTotal } from "@/features/orders/orderUtils";
 import { bffProxy } from "@/features/shared/utils/bffClient";
+import { normalizeShipper, type NormalizedShipper } from "./normalizers";
 import { unwrapList } from "./utils";
 import { appMessage as message } from "@/core/theme/feedback";
 
 export function ShippersListView() {
   const router = useRouter();
   const userProfile = useAppStore((s) => s.userProfile);
-  const [rows, setRows] = useState<ShipperDto[]>([]);
+  const [rows, setRows] = useState<NormalizedShipper[]>([]);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<string | undefined>();
@@ -41,11 +43,15 @@ export function ShippersListView() {
 
   const fetchShippers = useCallback(async () => {
     try {
-      const res = await bffProxy<ShipperDto[]>("users/shipper", {
+      const res = await bffProxy<unknown>("users/shipper/list", {
         query: { page, limit: pageSize, search: search || undefined },
       });
       if (res.success && res.data) {
-        setRows(unwrapList<ShipperDto>(res.data, ["shippers"]));
+        const list = unwrapList<unknown>(res.data, ["shippers", "data", "items"]).map(
+          normalizeShipper
+        );
+        setRows(list);
+        setTotal(res.meta?.total ?? extractListTotal(res.data, list.length));
       } else {
         message.error(res.error?.message ?? "Failed to load shippers.");
       }
@@ -72,7 +78,7 @@ export function ShippersListView() {
     });
   }, [rows, search, statusFilter]);
 
-  const columns: ColumnsType<ShipperDto> = [
+  const columns: ColumnsType<NormalizedShipper> = [
     {
       title: "S.N.",
       key: "sn",
@@ -80,43 +86,39 @@ export function ShippersListView() {
       render: (_, __, idx) => (page - 1) * pageSize + idx + 1,
     },
     {
-      title: "Company / Shipper",
-      dataIndex: "companyName",
-      key: "companyName",
-      render: (val: string) => <span style={{ fontWeight: 600 }}>{val}</span>,
+      title: "Name",
+      key: "name",
+      render: (_, r) => (
+        <div>
+          <div style={{ fontWeight: 600 }}>{r.companyName || r.contactPersonName}</div>
+          {r.companyName && r.companyName !== r.contactPersonName && (
+            <div style={{ fontSize: 12, color: "#606a71" }}>{r.contactPersonName}</div>
+          )}
+        </div>
+      ),
     },
     {
-      title: "Contact Person",
-      dataIndex: "contactPersonName",
-      key: "contactPersonName",
+      title: "Contact No.",
+      dataIndex: "contactNumber",
+      key: "contactNumber",
     },
     {
       title: "Email",
       dataIndex: "email",
       key: "email",
-    },
-    {
-      title: "Phone",
-      dataIndex: "contactNumber",
-      key: "contactNumber",
-    },
-    {
-      title: "PAN No.",
-      dataIndex: "panNumber",
-      key: "panNumber",
-      render: (v?: string | null) => v ?? "—",
-    },
-    {
-      title: "Total Orders",
-      dataIndex: "totalOrders",
-      key: "totalOrders",
-      render: (v?: number) => v ?? 0,
+      render: (v?: string) => v || "—",
     },
     {
       title: "Status",
       dataIndex: "status",
       key: "status",
       render: (s: string) => <StatusTag status={s} />,
+    },
+    {
+      title: "Trip and Tracking Access",
+      dataIndex: "tripAccess",
+      key: "tripAccess",
+      render: (val?: boolean) => <StatusTag status={val ? "ACTIVE" : "INACTIVE"} />,
     },
     {
       title: "Action",
@@ -168,14 +170,14 @@ export function ShippersListView() {
         }
       />
 
-      <DataTable<ShipperDto>
+      <DataTable<NormalizedShipper>
         rowKey="shipperId"
         columns={columns}
         dataSource={filtered}
         loading={loading}
         page={page}
         pageSize={pageSize}
-        total={filtered.length}
+        total={search || statusFilter ? filtered.length : total}
         onPageChange={(p, s) => {
           setPage(p);
           setPageSize(s);
@@ -187,7 +189,10 @@ export function ShippersListView() {
           setPage(1);
         }}
         onOpenFilter={() => setFilterOpen(true)}
-        onRefresh={() => void fetchShippers()}
+        onRefresh={() => {
+          setLoading(true);
+          void fetchShippers();
+        }}
       />
 
       <FilterDrawer

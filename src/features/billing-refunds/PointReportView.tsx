@@ -238,7 +238,6 @@ export function PointReportView() {
         onCancel={() => setPurchaseOpen(false)}
         onOk={() => purchaseForm.submit()}
         confirmLoading={submitting}
-        forceRender
       >
         <Form
           form={purchaseForm}
@@ -268,7 +267,6 @@ export function PointReportView() {
         onCancel={() => setRefundOpen(false)}
         onOk={() => refundForm.submit()}
         confirmLoading={submitting}
-        forceRender
       >
         <Form
           form={refundForm}

@@ -16,31 +16,38 @@ import { Button,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useRouter } from "next/navigation";
-import type { VirtualCheckpointDto } from "@/core/contracts/domain";
 import { color } from "@/core/theme/tokens";
 import ConfirmModal from "@/features/shared/components/ConfirmModal";
 import DataTable from "@/features/shared/components/DataTable";
 import MapCanvas from "@/features/shared/components/MapCanvas";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
+import { unwrapList } from "@/features/users-roles/utils";
 import { fleetApi } from "../../api/fleetApi";
-import { formatDualDate } from "../../utils/plateNumber";
+import {
+  normalizeCheckpoint,
+  type NormalizedCheckpoint,
+} from "../../api/fleetNormalizers";
 import { appMessage as message } from "@/core/theme/feedback";
 
 export function VirtualCheckpointListView() {
   const router = useRouter();
-  const [checkpoints, setCheckpoints] = useState<VirtualCheckpointDto[]>([]);
+  const [checkpoints, setCheckpoints] = useState<NormalizedCheckpoint[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
-  const [deleteTarget, setDeleteTarget] = useState<VirtualCheckpointDto | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<NormalizedCheckpoint | null>(null);
   const [deleting, setDeleting] = useState(false);
 
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
       const res = await fleetApi.listCheckpoints({ page: 1, limit: 100 });
-      if (res.success && Array.isArray(res.data)) {
-        setCheckpoints(res.data);
+      if (res.success && res.data) {
+        setCheckpoints(
+          unwrapList<unknown>(res.data, ["items", "checkpoints", "data"]).map(
+            normalizeCheckpoint
+          )
+        );
       }
     } finally {
       setLoading(false);
@@ -52,8 +59,12 @@ export function VirtualCheckpointListView() {
     (async () => {
       try {
         const res = await fleetApi.listCheckpoints({ page: 1, limit: 100 });
-        if (active && res.success && Array.isArray(res.data)) {
-          setCheckpoints(res.data);
+        if (active && res.success && res.data) {
+          setCheckpoints(
+            unwrapList<unknown>(res.data, ["items", "checkpoints", "data"]).map(
+              normalizeCheckpoint
+            )
+          );
         }
       } finally {
         if (active) setLoading(false);
@@ -106,9 +117,9 @@ export function VirtualCheckpointListView() {
     return { lat: 27.6902, lng: 85.2073 };
   }, [filtered]);
 
-  const columns: ColumnsType<VirtualCheckpointDto> = [
+  const columns: ColumnsType<NormalizedCheckpoint> = [
     {
-      title: "Checkpoint Name",
+      title: "Virtual Checkpoint Name",
       dataIndex: "name",
       key: "name",
       render: (val: string) => (
@@ -117,6 +128,12 @@ export function VirtualCheckpointListView() {
           <Typography.Text strong>{val}</Typography.Text>
         </Space>
       ),
+    },
+    {
+      title: "Address",
+      dataIndex: "address",
+      key: "address",
+      render: (val?: string) => val || "—",
     },
     {
       title: "Coordinates",
@@ -136,13 +153,7 @@ export function VirtualCheckpointListView() {
       render: (val: string) => <StatusTag status={val} />,
     },
     {
-      title: "Created At",
-      dataIndex: "createdAt",
-      key: "createdAt",
-      render: (val: string) => formatDualDate(val),
-    },
-    {
-      title: "Actions",
+      title: "Action",
       key: "actions",
       width: 170,
       render: (_, r) => (
@@ -188,7 +199,7 @@ export function VirtualCheckpointListView() {
 
       <Row gutter={[16, 16]}>
         <Col xs={24} xl={14}>
-          <DataTable<VirtualCheckpointDto>
+          <DataTable<NormalizedCheckpoint>
             rowKey="checkpointId"
             columns={columns}
             dataSource={filtered}

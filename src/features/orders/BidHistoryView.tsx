@@ -11,6 +11,7 @@ import DataTable from "@/features/shared/components/DataTable";
 import MapCanvas from "@/features/shared/components/MapCanvas";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
+import { unwrapList } from "@/features/users-roles/utils";
 import { bffProxy } from "@/features/shared/utils/bffClient";
 import { formatNpr } from "./constants";
 import { appMessage as message } from "@/core/theme/feedback";
@@ -29,11 +30,13 @@ export function BidHistoryView({ id }: { id: string }) {
   const fetchHistory = useCallback(async () => {
     const [orderRes, bidsRes] = await Promise.all([
       bffProxy<OrderDto>(`order/${id}`),
-      bffProxy<BidItemDto[]>("order/bid-history", { query: { page: 1, limit: 100 } }),
+      bffProxy<unknown>("order/bid-history", { query: { page: 1, limit: 100 } }),
     ]);
     return {
       order: orderRes.success && orderRes.data ? orderRes.data : null,
-      bids: bidsRes.success && Array.isArray(bidsRes.data) ? bidsRes.data : [],
+      bids: bidsRes.success
+        ? unwrapList<BidItemDto>(bidsRes.data, ["items", "bids", "data"])
+        : [],
     };
   }, [id]);
 

@@ -8,6 +8,7 @@ import type { DigitalContractDto } from "@/core/contracts/domain";
 import EmptyState from "@/features/shared/components/EmptyState";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
+import { unwrapList } from "@/features/users-roles/utils";
 import { bffProxy } from "@/features/shared/utils/bffClient";
 import RichTextEditor from "./RichTextEditor";
 
@@ -22,7 +23,12 @@ export function DigitalContractView() {
       .then((res) => {
         if (!active) return;
         if (res.success && res.data) {
-          const first = Array.isArray(res.data) ? res.data[0] : res.data;
+          const list = unwrapList<DigitalContractDto>(res.data, ["items", "data"]);
+          const first =
+            list[0] ??
+            (!Array.isArray(res.data) && typeof res.data === "object" && "digitalContractId" in res.data
+              ? (res.data as DigitalContractDto)
+              : null);
           setContract(first ?? null);
         }
       })

@@ -26,7 +26,6 @@ export function FilterDrawer({
       onClose={onClose}
       title={title}
       width={380}
-      forceRender
       footer={
         <div style={{ display: "flex", justifyContent: "space-between" }}>
           <Button onClick={onReset}>Reset</Button>

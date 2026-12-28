@@ -13,20 +13,22 @@ import { Button,
 import type { ColumnsType } from "antd/es/table";
 import { useRouter } from "next/navigation";
 import { hasPermission } from "@/core/auth/rbac";
-import type { DriverDto } from "@/core/contracts/domain";
 import { useAppStore } from "@/core/store/useAppStore";
 import DataTable from "@/features/shared/components/DataTable";
 import FilterDrawer from "@/features/shared/components/FilterDrawer";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
+import { extractListTotal } from "@/features/orders/orderUtils";
 import { bffProxy } from "@/features/shared/utils/bffClient";
-import { formatDateOnly, unwrapList } from "./utils";
+import { normalizeDriver, type NormalizedDriver } from "./normalizers";
+import { unwrapList } from "./utils";
 import { appMessage as message } from "@/core/theme/feedback";
 
 export function DriversListView() {
   const router = useRouter();
   const userProfile = useAppStore((s) => s.userProfile);
-  const [rows, setRows] = useState<DriverDto[]>([]);
+  const [rows, setRows] = useState<NormalizedDriver[]>([]);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<string | undefined>();
@@ -41,11 +43,15 @@ export function DriversListView() {
 
   const fetchDrivers = useCallback(async () => {
     try {
-      const res = await bffProxy<DriverDto[]>("users/driver", {
+      const res = await bffProxy<unknown>("users/drivers", {
         query: { page, limit: pageSize, search: search || undefined, status: statusFilter },
       });
       if (res.success && res.data) {
-        setRows(unwrapList<DriverDto>(res.data, ["drivers"]));
+        const list = unwrapList<unknown>(res.data, ["drivers", "data", "items"]).map(
+          normalizeDriver
+        );
+        setRows(list);
+        setTotal(res.meta?.total ?? extractListTotal(res.data, list.length));
       } else {
         message.error(res.error?.message ?? "Failed to load drivers.");
       }
@@ -67,12 +73,13 @@ export function DriversListView() {
         d.fullName?.toLowerCase().includes(q) ||
         d.contactNumber?.includes(q) ||
         d.licenseNumber?.toLowerCase().includes(q) ||
-        (d.assignedVehicleNumber ?? "").toLowerCase().includes(q)
+        (d.assignedVehicleNumber ?? "").toLowerCase().includes(q) ||
+        (d.vehicleOwnerName ?? "").toLowerCase().includes(q)
       );
     });
   }, [rows, search, statusFilter]);
 
-  const columns: ColumnsType<DriverDto> = [
+  const columns: ColumnsType<NormalizedDriver> = [
     {
       title: "S.N.",
       key: "sn",
@@ -80,26 +87,17 @@ export function DriversListView() {
       render: (_, __, idx) => (page - 1) * pageSize + idx + 1,
     },
     {
-      title: "Driver Name",
+      title: "Name",
       dataIndex: "fullName",
       key: "fullName",
-      render: (val: string, r) => val || `${r.firstName} ${r.lastName}`,
+      render: (val: string, r) => (
+        <span style={{ fontWeight: 600 }}>{val || `${r.firstName} ${r.lastName}`}</span>
+      ),
     },
     {
-      title: "Contact Number",
+      title: "Contact No.",
       dataIndex: "contactNumber",
       key: "contactNumber",
-    },
-    {
-      title: "License No.",
-      dataIndex: "licenseNumber",
-      key: "licenseNumber",
-    },
-    {
-      title: "License Expiry",
-      dataIndex: "licenseExpiry",
-      key: "licenseExpiry",
-      render: (d?: string | null) => formatDateOnly(d),
     },
     {
       title: "Assigned Vehicle",
@@ -108,16 +106,28 @@ export function DriversListView() {
       render: (v?: string | null) => v ?? "Unassigned",
     },
     {
+      title: "Vehicle Owner",
+      dataIndex: "vehicleOwnerName",
+      key: "vehicleOwnerName",
+      render: (v?: string) => v || "—",
+    },
+    {
+      title: "Authorized to bid",
+      dataIndex: "bidAuthority",
+      key: "bidAuthority",
+      render: (val?: boolean) => <StatusTag status={val ? "ACTIVE" : "INACTIVE"} />,
+    },
+    {
+      title: "Points",
+      dataIndex: "pointsBalance",
+      key: "pointsBalance",
+      render: (v?: number) => (v ?? 0).toLocaleString(),
+    },
+    {
       title: "Status",
       dataIndex: "status",
       key: "status",
       render: (s: string) => <StatusTag status={s} />,
-    },
-    {
-      title: "TQMS",
-      dataIndex: "tqmsStatus",
-      key: "tqmsStatus",
-      render: (s?: string) => <StatusTag status={s ?? "PENDING"} />,
     },
     {
       title: "Action",
@@ -169,14 +179,14 @@ export function DriversListView() {
         }
       />
 
-      <DataTable<DriverDto>
+      <DataTable<NormalizedDriver>
         rowKey="driverId"
         columns={columns}
         dataSource={filtered}
         loading={loading}
         page={page}
         pageSize={pageSize}
-        total={filtered.length}
+        total={search || statusFilter ? filtered.length : total}
         onPageChange={(p, s) => {
           setPage(p);
           setPageSize(s);
@@ -188,7 +198,10 @@ export function DriversListView() {
           setPage(1);
         }}
         onOpenFilter={() => setFilterOpen(true)}
-        onRefresh={() => void fetchDrivers()}
+        onRefresh={() => {
+          setLoading(true);
+          void fetchDrivers();
+        }}
       />
 
       <FilterDrawer

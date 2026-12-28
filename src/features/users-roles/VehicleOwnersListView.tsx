@@ -14,20 +14,22 @@ import { Button,
 import type { ColumnsType } from "antd/es/table";
 import { useRouter } from "next/navigation";
 import { hasPermission } from "@/core/auth/rbac";
-import type { VehicleOwnerDto } from "@/core/contracts/domain";
 import { useAppStore } from "@/core/store/useAppStore";
 import DataTable from "@/features/shared/components/DataTable";
 import FilterDrawer from "@/features/shared/components/FilterDrawer";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
+import { extractListTotal } from "@/features/orders/orderUtils";
 import { bffProxy } from "@/features/shared/utils/bffClient";
+import { normalizeVehicleOwner, type NormalizedVehicleOwner } from "./normalizers";
 import { unwrapList } from "./utils";
 import { appMessage as message } from "@/core/theme/feedback";
 
 export function VehicleOwnersListView() {
   const router = useRouter();
   const userProfile = useAppStore((s) => s.userProfile);
-  const [rows, setRows] = useState<VehicleOwnerDto[]>([]);
+  const [rows, setRows] = useState<NormalizedVehicleOwner[]>([]);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<string | undefined>();
@@ -42,11 +44,15 @@ export function VehicleOwnersListView() {
 
   const fetchOwners = useCallback(async () => {
     try {
-      const res = await bffProxy<VehicleOwnerDto[]>("auth/vehicle-owners", {
+      const res = await bffProxy<unknown>("auth/vehicle-owners", {
         query: { page, limit: pageSize, search: search || undefined },
       });
       if (res.success && res.data) {
-        setRows(unwrapList<VehicleOwnerDto>(res.data, ["vehicleOwners"]));
+        const list = unwrapList<unknown>(res.data, ["vehicleOwners", "data", "items"]).map(
+          normalizeVehicleOwner
+        );
+        setRows(list);
+        setTotal(res.meta?.total ?? extractListTotal(res.data, list.length));
       } else {
         message.error(res.error?.message ?? "Failed to load vehicle owners.");
       }
@@ -73,7 +79,7 @@ export function VehicleOwnersListView() {
     });
   }, [rows, search, statusFilter]);
 
-  const columns: ColumnsType<VehicleOwnerDto> = [
+  const columns: ColumnsType<NormalizedVehicleOwner> = [
     {
       title: "S.N.",
       key: "sn",
@@ -81,7 +87,7 @@ export function VehicleOwnersListView() {
       render: (_, __, idx) => (page - 1) * pageSize + idx + 1,
     },
     {
-      title: "Owner / Company",
+      title: "Name",
       key: "name",
       render: (_, r) => (
         <div>
@@ -93,39 +99,39 @@ export function VehicleOwnersListView() {
       ),
     },
     {
-      title: "Email",
-      dataIndex: "email",
-      key: "email",
-    },
-    {
-      title: "Contact",
+      title: "Contact No.",
       dataIndex: "contactNumber",
       key: "contactNumber",
     },
     {
-      title: "Vehicles",
+      title: "Company Contact No.",
+      dataIndex: "companyContactNumber",
+      key: "companyContactNumber",
+      render: (v?: string | null) => v ?? "—",
+    },
+    {
+      title: "No. of vehicles",
       dataIndex: "totalVehicles",
       key: "totalVehicles",
       render: (v: number) => <Tag color="blue">{v ?? 0}</Tag>,
     },
     {
-      title: "Points",
-      dataIndex: "pointsBalance",
-      key: "pointsBalance",
-      render: (p: number) => (p ?? 0).toLocaleString(),
-    },
-    {
-      title: "TQMS",
-      key: "tqms",
-      render: (_, r) => (
-        <StatusTag status={r.tqmsVerified ? "VERIFIED" : "PENDING"} />
-      ),
+      title: "Completed bids",
+      dataIndex: "completedBids",
+      key: "completedBids",
+      render: (v: number) => (v ?? 0).toLocaleString(),
     },
     {
       title: "Status",
       dataIndex: "status",
       key: "status",
       render: (s: string) => <StatusTag status={s} />,
+    },
+    {
+      title: "Points",
+      dataIndex: "pointsBalance",
+      key: "pointsBalance",
+      render: (p: number) => (p ?? 0).toLocaleString(),
     },
     {
       title: "Action",
@@ -177,14 +183,14 @@ export function VehicleOwnersListView() {
         }
       />
 
-      <DataTable<VehicleOwnerDto>
+      <DataTable<NormalizedVehicleOwner>
         rowKey="vehicleOwnerId"
         columns={columns}
         dataSource={filtered}
         loading={loading}
         page={page}
         pageSize={pageSize}
-        total={filtered.length}
+        total={search || statusFilter ? filtered.length : total}
         onPageChange={(p, s) => {
           setPage(p);
           setPageSize(s);
@@ -196,7 +202,10 @@ export function VehicleOwnersListView() {
           setPage(1);
         }}
         onOpenFilter={() => setFilterOpen(true)}
-        onRefresh={() => void fetchOwners()}
+        onRefresh={() => {
+          setLoading(true);
+          void fetchOwners();
+        }}
       />
 
       <FilterDrawer

@@ -14,7 +14,9 @@ import DataTable from "@/features/shared/components/DataTable";
 import FilterDrawer from "@/features/shared/components/FilterDrawer";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
+import { unwrapList } from "@/features/users-roles/utils";
 import { fleetApi } from "../../api/fleetApi";
+import { normalizeTrip, type NormalizedTrip } from "../../api/fleetNormalizers";
 import { formatDualDate } from "../../utils/plateNumber";
 
 async function enrichMissingLabelsOnce(trips: TripDto[]): Promise<TripDto[]> {
@@ -54,7 +56,9 @@ export function TripListView({
   const router = useRouter();
   const userProfile = useAppStore((s) => s.userProfile);
 
-  const [trips, setTrips] = useState<TripDto[]>(initialTrips);
+  const [trips, setTrips] = useState<NormalizedTrip[]>(() =>
+    initialTrips.map(normalizeTrip)
+  );
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState("");
   const [filterOpen, setFilterOpen] = useState(false);
@@ -70,9 +74,12 @@ export function TripListView({
       const res = completedOnly
         ? await fleetApi.listCompletedTrips({ page: 1, limit: 50 })
         : await fleetApi.listTrips({ page: 1, limit: 50 });
-      if (res.success && Array.isArray(res.data)) {
-        const enriched = await enrichMissingLabelsOnce(res.data);
-        setTrips(enriched);
+      if (res.success && res.data) {
+        const list = unwrapList<unknown>(res.data, ["items", "trips", "data"]).map(
+          normalizeTrip
+        );
+        const enriched = await enrichMissingLabelsOnce(list);
+        setTrips(enriched.map(normalizeTrip));
       }
     } finally {
       setLoading(false);
@@ -96,9 +103,9 @@ export function TripListView({
     });
   }, [trips, completedOnly, appliedStatus, search]);
 
-  const columns: ColumnsType<TripDto> = [
+  const columns: ColumnsType<NormalizedTrip> = [
     {
-      title: "Trip Code",
+      title: "Trip No.",
       dataIndex: "tripCode",
       key: "tripCode",
       render: (val: string, r) => (
@@ -131,24 +138,30 @@ export function TripListView({
       render: (_, r) => r.deliveryLabel || r.deliveryLocation || "—",
     },
     {
-      title: "Order No.",
+      title: "Order Number",
       dataIndex: "orderCode",
       key: "orderCode",
       render: (val?: string | null) => val || "Manual Trip",
     },
     {
-      title: "Status",
+      title: "Trip Status",
       dataIndex: "status",
       key: "status",
       render: (val: string) => <StatusTag status={val} />,
     },
     {
-      title: "Scheduled / Created",
+      title: "Created on",
       key: "scheduledDate",
       render: (_, r) => formatDualDate(r.scheduledDate || r.createdAt),
     },
     {
-      title: "Actions",
+      title: "Created by",
+      dataIndex: "createdByName",
+      key: "createdByName",
+      render: (val?: string) => val || "—",
+    },
+    {
+      title: "Action",
       key: "actions",
       fixed: "right",
       width: 170,
@@ -221,7 +234,7 @@ export function TripListView({
         }
       />
 
-      <DataTable<TripDto>
+      <DataTable<NormalizedTrip>
         rowKey="tripId"
         columns={columns}
         dataSource={filteredTrips}

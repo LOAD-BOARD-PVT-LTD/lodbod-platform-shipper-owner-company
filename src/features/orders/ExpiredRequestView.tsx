@@ -23,7 +23,9 @@ import DataTable from "@/features/shared/components/DataTable";
 import NepaliDateInput from "@/features/shared/components/NepaliDateInput";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
+import { unwrapList } from "@/features/users-roles/utils";
 import { bffProxy } from "@/features/shared/utils/bffClient";
+import { normalizeRequestOrderList } from "./orderUtils";
 import { formatNpr } from "./constants";
 import { appMessage as message } from "@/core/theme/feedback";
 
@@ -42,22 +44,46 @@ export function ExpiredRequestView({ id }: { id: string }) {
   const fetchExpired = useCallback(async () => {
     const [reqRes, bidsRes] = await Promise.all([
       bffProxy<BidRequestDto>(`order/bid-request/${id}`),
-      bffProxy<BidItemDto[]>("order/bids", { query: { page: 1, limit: 100 } }),
+      bffProxy<unknown>("order/bids", { query: { page: 1, limit: 100 } }),
     ]);
     let req: BidRequestDto | null = null;
     if (reqRes.success && reqRes.data) {
       req = reqRes.data;
     } else {
-      const listRes = await bffProxy<BidRequestDto[]>("order/bid-request", {
+      const listRes = await bffProxy<unknown>("order/requestandorder", {
         query: { page: 1, limit: 50 },
       });
-      if (listRes.success && Array.isArray(listRes.data)) {
-        req = listRes.data[0] ?? null;
+      if (listRes.success && listRes.data) {
+        const rows = normalizeRequestOrderList(listRes.data);
+        const matched = rows[0] ?? null;
+        if (matched) {
+          req = {
+            bidRequestId: matched.bidRequestId,
+            orderId: matched.orderId,
+            orderCode: matched.orderNumber !== "N/A" ? matched.orderNumber : matched.needNumber,
+            vehicleSpecificationId: matched.vehicleSpecificationId,
+            vehicleTypeName: matched.vehicleTypeName,
+            shipperName: matched.createdBy,
+            pickupLocation: matched.pickup,
+            deliveryLocation: matched.drop,
+            pickupDate: matched.pickupDate ?? "",
+            deliveryDate: matched.deliveryDate ?? "",
+            weight: matched.weightValue,
+            unitName: "Ton",
+            offerPrice: matched.bestBidPrice ?? 0,
+            bidCount: matched.noOfBids,
+            status: "EXPIRED",
+            expiresAt: matched.expiredAt ?? new Date().toISOString(),
+            createdAt: matched.expiredAt ?? new Date().toISOString(),
+          };
+        }
       }
     }
     return {
       req,
-      bids: bidsRes.success && Array.isArray(bidsRes.data) ? bidsRes.data : [],
+      bids: bidsRes.success
+        ? unwrapList<BidItemDto>(bidsRes.data, ["items", "bids", "data"])
+        : [],
     };
   }, [id]);
 

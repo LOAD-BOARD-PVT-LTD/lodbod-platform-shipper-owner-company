@@ -30,6 +30,7 @@ import EmptyState from "@/features/shared/components/EmptyState";
 import MapCanvas from "@/features/shared/components/MapCanvas";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
+import { unwrapList } from "@/features/users-roles/utils";
 import { bffProxy } from "@/features/shared/utils/bffClient";
 import { formatNpr } from "./constants";
 import { appMessage as message } from "@/core/theme/feedback";
@@ -52,15 +53,15 @@ export function OrderDetailView({ orderId, orderType }: OrderDetailViewProps) {
   const fetchDetail = useCallback(async () => {
     const [orderRes, bidsRes] = await Promise.all([
       bffProxy<OrderDto>(`order/${orderId}`),
-      bffProxy<BidItemDto[]>("order/bids", { query: { page: 1, limit: 50 } }),
+      bffProxy<unknown>("order/bids", { query: { page: 1, limit: 50 } }),
     ]);
     const numId = Number(orderId);
+    const allBids = bidsRes.success
+      ? unwrapList<BidItemDto>(bidsRes.data, ["items", "bids", "data"])
+      : [];
     return {
       order: orderRes.success && orderRes.data ? orderRes.data : null,
-      bids:
-        bidsRes.success && Array.isArray(bidsRes.data)
-          ? bidsRes.data.filter((b) => b.orderId === numId || b.bidRequestId === numId)
-          : [],
+      bids: allBids.filter((b) => b.orderId === numId || b.bidRequestId === numId),
     };
   }, [orderId]);
 

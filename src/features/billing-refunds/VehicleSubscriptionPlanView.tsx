@@ -29,7 +29,9 @@ import { color, planStyles } from "@/core/theme/tokens";
 import ConfirmModal from "@/features/shared/components/ConfirmModal";
 import PageHeader from "@/features/shared/components/PageHeader";
 import { bffFetch, bffProxy } from "@/features/shared/utils/bffClient";
+import { normalizeVehicle } from "@/features/fleet/api/fleetNormalizers";
 import { unwrapList } from "@/features/users-roles/utils";
+import { normalizeSubscriptionPlan } from "./billingNormalizers";
 import { appMessage as message } from "@/core/theme/feedback";
 
 export function VehicleSubscriptionPlanView({ vehicleId }: { vehicleId: string }) {
@@ -61,14 +63,16 @@ export function VehicleSubscriptionPlanView({ vehicleId }: { vehicleId: string }
       setLoading(true);
       try {
         const [vehRes, plansRes] = await Promise.all([
-          bffProxy<VehicleDto>(`vehicle/get-vehicle/${vehicleId}`),
-          bffProxy<SubscriptionPlanDto[]>("subscription/subscription-plans"),
+          bffProxy<unknown>(`vehicle/get-vehicle/${vehicleId}`),
+          bffProxy<unknown>("subscription/subscription-plans"),
         ]);
         if (vehRes.success && vehRes.data) {
-          setVehicle(vehRes.data);
+          setVehicle(normalizeVehicle(vehRes.data));
         }
         if (plansRes.success && plansRes.data) {
-          const list = unwrapList<SubscriptionPlanDto>(plansRes.data, ["plans"]);
+          const list = unwrapList<unknown>(plansRes.data, ["plans", "items", "data"]).map(
+            normalizeSubscriptionPlan
+          );
           setPlans(list);
           const defaults: Record<number, number> = {};
           for (const p of list) {

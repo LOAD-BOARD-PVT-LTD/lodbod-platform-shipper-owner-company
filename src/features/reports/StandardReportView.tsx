@@ -6,7 +6,6 @@ import { Button, Descriptions, Modal, Tag } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import dayjs from "dayjs";
 import type {
-  DriverDto,
   OrderDto,
   TripDto,
   VehicleDto,
@@ -210,8 +209,33 @@ export function StandardReportView({ kind }: { kind: StandardReportKind }) {
           },
         }));
       } else if (kind === "driver-report" || kind === "driver-reports") {
-        const res = await bffProxy<DriverDto[]>("users/driver");
-        const list = unwrapList<DriverDto>(res.data, ["drivers"]);
+        const res = await bffProxy<unknown>("users/drivers");
+        const list = unwrapList<unknown>(res.data, ["drivers", "data", "items"]).map((raw) => {
+          const d = raw as Record<string, unknown>;
+          const fullName =
+            String(
+              d.fullName ??
+                ([d.firstName, d.middleName, d.lastName].filter(Boolean).join(" ") || "—")
+            );
+          const ownerName =
+            String(
+              d.vehicleOwnerName ??
+                ([d.ownerFirstName, d.ownerLastName].filter(Boolean).join(" ") || "—")
+            );
+          const exp = (d.licenseExpiry ?? d.licenseExpiryDate) as string | null | undefined;
+          return {
+            driverId: Number(d.driverId ?? d.driver_id ?? 0),
+            createdAt: String(d.createdAt ?? d.created_at ?? ""),
+            status: String(d.status ?? d.accountStatus ?? "ACTIVE"),
+            fullName,
+            contactNumber: String(d.contactNumber ?? d.contact_number ?? ""),
+            licenseNumber: String(d.licenseNumber ?? d.license_number ?? ""),
+            licenseExpiry: exp ?? null,
+            assignedVehicleNumber: (d.assignedVehicleNumber ?? d.assignedVehicle) as string | null | undefined,
+            vehicleOwnerName: ownerName,
+            tqmsStatus: String(d.tqmsStatus ?? (d.tqmsId ? "VERIFIED" : "PENDING")),
+          };
+        });
         built = list.map((d) => ({
           id: String(d.driverId),
           dateIso: d.createdAt,

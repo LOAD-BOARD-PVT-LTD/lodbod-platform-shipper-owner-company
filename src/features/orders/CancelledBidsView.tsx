@@ -7,40 +7,91 @@ import { Button,
   Form,
   InputNumber,
   Modal,
-  Tag,
   Typography,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import type { BidItemDto } from "@/core/contracts/domain";
-import { color } from "@/core/theme/tokens";
 import DataTable from "@/features/shared/components/DataTable";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
 import { bffProxy } from "@/features/shared/utils/bffClient";
-import { formatNpr } from "./constants";
+import { unwrapList } from "@/features/users-roles/utils";
+import { normalizeRequestOrderList } from "./orderUtils";
 import { appMessage as message } from "@/core/theme/feedback";
+
+interface CancelledBidRow {
+  rowKey: string;
+  bidId: number;
+  bidRequestId: number;
+  orderId: number;
+  orderNumber: string;
+  requestNumber: string;
+  pickup: string;
+  drop: string;
+  weightLabel: string;
+  vehicleId: number;
+  vehicleNumber: string;
+  vehicleOwnerName: string;
+  bidAmount: number;
+  status: string;
+}
+
+function normalizeCancelledRow(raw: unknown, idx: number): CancelledBidRow {
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const req = normalizeRequestOrderList([raw])[0];
+  const bidId = Number(o.bidId ?? o.bid_id ?? o.id ?? idx + 1);
+  return {
+    rowKey: `cancel-${bidId}-${req.rowKey}-${idx}`,
+    bidId,
+    bidRequestId: req.bidRequestId || Number(o.bidRequestId ?? o.bid_request_id ?? 0),
+    orderId: req.orderId || Number(o.orderId ?? o.order_id ?? 0),
+    orderNumber:
+      req.orderNumber !== "N/A"
+        ? req.orderNumber
+        : req.needNumber !== "N/A"
+        ? req.needNumber
+        : `#${req.orderId || bidId}`,
+    requestNumber: req.requestNumber,
+    pickup: req.pickup,
+    drop: req.drop,
+    weightLabel: req.weightLabel,
+    vehicleId: Number(o.vehicleId ?? o.vehicle_id ?? 0),
+    vehicleNumber: String(o.vehicleNumber ?? o.vehicle_number ?? "—"),
+    vehicleOwnerName: String(
+      o.vehicleOwnerName ?? o.vehicle_owner_name ?? req.createdBy ?? "—"
+    ),
+    bidAmount: Number(o.bidAmount ?? o.bid_amount ?? req.bestBidPrice ?? 0),
+    status: String(o.status ?? req.status ?? "CANCELLED"),
+  };
+}
 
 export function CancelledBidsView() {
   const [loading, setLoading] = useState(true);
-  const [bids, setBids] = useState<BidItemDto[]>([]);
+  const [bids, setBids] = useState<CancelledBidRow[]>([]);
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
-  const [rebidTarget, setRebidTarget] = useState<BidItemDto | null>(null);
+  const [rebidTarget, setRebidTarget] = useState<CancelledBidRow | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [form] = Form.useForm();
 
   const fetchCancelled = useCallback(async () => {
     const [cancelRes, allBidsRes] = await Promise.all([
-      bffProxy<BidItemDto[]>("order/paid-bid/cancel", { query: { page: 1, limit: 100 } }),
-      bffProxy<BidItemDto[]>("order/bids", { query: { page: 1, limit: 100 } }),
+      bffProxy<unknown>("order/paid-bid/cancel", { query: { page: 1, limit: 100 } }),
+      bffProxy<unknown>("order/bids", { query: { page: 1, limit: 100 } }),
     ]);
-    return cancelRes.success && Array.isArray(cancelRes.data) && cancelRes.data.length > 0
-      ? cancelRes.data
-      : allBidsRes.success && Array.isArray(allBidsRes.data)
-      ? allBidsRes.data.filter((b) => b.status === "CANCELLED")
+    const cancelledList = cancelRes.success
+      ? unwrapList<unknown>(cancelRes.data, ["items", "bids", "data"])
       : [];
+    if (cancelledList.length > 0) {
+      return cancelledList.map(normalizeCancelledRow);
+    }
+    const allList = allBidsRes.success
+      ? unwrapList<unknown>(allBidsRes.data, ["items", "bids", "data"])
+      : [];
+    return allList
+      .map(normalizeCancelledRow)
+      .filter((b) => b.status.toUpperCase() === "CANCELLED");
   }, []);
 
   const loadData = useCallback(async () => {
@@ -105,30 +156,27 @@ export function CancelledBidsView() {
     }
   };
 
-  const columns: ColumnsType<BidItemDto> = [
+  const columns: ColumnsType<CancelledBidRow> = [
     {
-      title: "Bid / Order",
-      key: "id",
-      render: (_, r) => (
-        <div>
-          <Typography.Text strong>BID-{r.bidId}</Typography.Text>
-          <div style={{ fontSize: 12, color: color.TEXT }}>Order #{r.orderId}</div>
-        </div>
-      ),
+      title: "Order Number",
+      dataIndex: "orderNumber",
+      render: (v: string) => <Typography.Text strong>{v}</Typography.Text>,
     },
     {
-      title: "Vehicle Owner",
-      dataIndex: "vehicleOwnerName",
+      title: "Request Number",
+      dataIndex: "requestNumber",
     },
     {
-      title: "Vehicle Number",
-      dataIndex: "vehicleNumber",
-      render: (v: string) => <Tag color="blue">{v}</Tag>,
+      title: "Pickup",
+      dataIndex: "pickup",
     },
     {
-      title: "Previous Bid Fare",
-      dataIndex: "bidAmount",
-      render: (a: number) => <Typography.Text strong>{formatNpr(a)}</Typography.Text>,
+      title: "Drop",
+      dataIndex: "drop",
+    },
+    {
+      title: "Weight",
+      dataIndex: "weightLabel",
     },
     {
       title: "Status",
@@ -146,7 +194,7 @@ export function CancelledBidsView() {
           icon={<DollarOutlined />}
           onClick={() => {
             setRebidTarget(r);
-            form.setFieldsValue({ fixedRate: r.bidAmount });
+            form.setFieldsValue({ fixedRate: r.bidAmount || 0 });
           }}
         >
           Add Fixed Rate & Re-Bid
@@ -163,8 +211,8 @@ export function CancelledBidsView() {
         breadcrumbs={[{ title: "Dashboard", href: "/" }, { title: "Cancelled Bids" }]}
       />
 
-      <DataTable<BidItemDto>
-        rowKey="bidId"
+      <DataTable<CancelledBidRow>
+        rowKey="rowKey"
         columns={columns}
         dataSource={filtered}
         loading={loading}
@@ -190,7 +238,6 @@ export function CancelledBidsView() {
         onOk={() => form.submit()}
         okText="Submit Fixed Rate"
         confirmLoading={submitting}
-        forceRender
       >
         <Form form={form} layout="vertical" onFinish={handleSubmitFixedRate}>
           <Form.Item

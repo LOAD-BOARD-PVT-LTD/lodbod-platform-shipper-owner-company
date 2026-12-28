@@ -8,7 +8,9 @@ import {
 import type { VehicleLocationPoint } from "@/core/contracts/domain";
 import type { WsInfoPayload } from "@/core/contracts/realtime";
 import { useAppStore } from "@/core/store/useAppStore";
+import { normalizeVehicleLocation } from "@/features/fleet/api/fleetNormalizers";
 import { bffFetch, bffProxy } from "@/features/shared/utils/bffClient";
+import { unwrapList } from "@/features/users-roles/utils";
 
 export type TrackingConnectionState = RealtimeConnectionStatus;
 
@@ -35,9 +37,13 @@ export function useRealtimeTracking(options: UseRealtimeTrackingOptions = {}) {
   const refreshSnapshot = useCallback(async () => {
     setLoadingSnapshot(true);
     try {
-      const res = await bffProxy<VehicleLocationPoint[]>("vehicle/vehicle-locations");
-      if (res.success && Array.isArray(res.data)) {
-        setLiveVehiclesList(res.data);
+      const res = await bffProxy<unknown>("vehicle/vehicle-locations");
+      if (res.success && res.data) {
+        setLiveVehiclesList(
+          unwrapList<unknown>(res.data, ["items", "locations", "data"]).map(
+            normalizeVehicleLocation
+          )
+        );
       }
     } finally {
       setLoadingSnapshot(false);
@@ -52,9 +58,13 @@ export function useRealtimeTracking(options: UseRealtimeTrackingOptions = {}) {
       });
     } else if (autoFetchSnapshot) {
       (async () => {
-        const res = await bffProxy<VehicleLocationPoint[]>("vehicle/vehicle-locations");
-        if (active && res.success && Array.isArray(res.data)) {
-          setLiveVehiclesList(res.data);
+        const res = await bffProxy<unknown>("vehicle/vehicle-locations");
+        if (active && res.success && res.data) {
+          setLiveVehiclesList(
+            unwrapList<unknown>(res.data, ["items", "locations", "data"]).map(
+              normalizeVehicleLocation
+            )
+          );
         }
       })();
     }

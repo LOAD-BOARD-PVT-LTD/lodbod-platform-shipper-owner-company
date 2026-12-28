@@ -19,7 +19,6 @@ import {
   Tag,
   Typography,
 } from "antd";
-import type { DriverDto, ShipperDto, VehicleOwnerDto } from "@/core/contracts/domain";
 import PageHeader from "@/features/shared/components/PageHeader";
 import { bffProxy } from "@/features/shared/utils/bffClient";
 import { unwrapList } from "@/features/users-roles/utils";
@@ -238,33 +237,39 @@ export function CustomizedNotificationView({
   useEffect(() => {
     const loadRecipients = async () => {
       if (audience === "shipper") {
-        const res = await bffProxy<ShipperDto[]>("users/shipper");
+        const res = await bffProxy<unknown>("users/shipper/list");
         if (res.success && res.data) {
           setRecipients(
-            unwrapList<ShipperDto>(res.data, ["shippers"]).map((s) => ({
-              label: `${s.companyName} (${s.contactNumber})`,
-              value: s.userId,
-            }))
+            unwrapList<Record<string, unknown>>(res.data, ["shippers", "data", "items"]).map(
+              (s) => ({
+                label: `${String(s.companyName ?? s.firstName ?? "Shipper")} (${String(s.contactNumber ?? "")})`,
+                value: Number(s.userId ?? s.shipperId ?? 0),
+              })
+            )
           );
         }
       } else if (audience === "driver") {
-        const res = await bffProxy<DriverDto[]>("users/driver");
+        const res = await bffProxy<unknown>("users/drivers");
         if (res.success && res.data) {
           setRecipients(
-            unwrapList<DriverDto>(res.data, ["drivers"]).map((d) => ({
-              label: `${d.fullName} (${d.contactNumber})`,
-              value: d.userId ?? d.driverId,
-            }))
+            unwrapList<Record<string, unknown>>(res.data, ["drivers", "data", "items"]).map(
+              (d) => ({
+                label: `${String(d.fullName ?? ([d.firstName, d.lastName].filter(Boolean).join(" ") || "Driver"))} (${String(d.contactNumber ?? "")})`,
+                value: Number(d.userId ?? d.driverId ?? 0),
+              })
+            )
           );
         }
       } else {
-        const res = await bffProxy<VehicleOwnerDto[]>("auth/vehicle-owners");
+        const res = await bffProxy<unknown>("auth/vehicle-owners");
         if (res.success && res.data) {
           setRecipients(
-            unwrapList<VehicleOwnerDto>(res.data, ["vehicleOwners"]).map((o) => ({
-              label: `${o.companyName || o.fullName} (${o.contactNumber})`,
-              value: o.userId,
-            }))
+            unwrapList<Record<string, unknown>>(res.data, ["vehicleOwners", "data", "items"]).map(
+              (o) => ({
+                label: `${String(o.companyName ?? o.fullName ?? ([o.firstName, o.lastName].filter(Boolean).join(" ") || "Owner"))} (${String(o.contactNumber ?? "")})`,
+                value: Number(o.userId ?? o.vehicleOwnerId ?? 0),
+              })
+            )
           );
         }
       }

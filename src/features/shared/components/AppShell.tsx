@@ -687,16 +687,38 @@ function AppShellInner({
     setNotificationsOpen(true);
     setLoadingNotifications(true);
     try {
-      const res = await bffProxy<{ items?: NotificationDto[]; unreadCount?: number } | NotificationDto[]>(
+      const res = await bffProxy<unknown>(
         "notification/v2",
         { query: { page: 1, limit: 20 } }
       );
       if (res.success && res.data) {
-        if (Array.isArray(res.data)) {
-          setNotifications(res.data);
-        } else {
-          setNotifications(res.data.items ?? [], res.data.unreadCount);
-        }
+        const raw = res.data as Record<string, unknown>;
+        const items = Array.isArray(res.data)
+          ? res.data
+          : Array.isArray(raw.items)
+          ? raw.items
+          : Array.isArray(raw.notifications)
+          ? raw.notifications
+          : Array.isArray(raw.data)
+          ? raw.data
+          : [];
+        const normalized: NotificationDto[] = items.map((n: unknown, idx: number) => {
+          const obj = (n && typeof n === "object" ? n : {}) as Record<string, unknown>;
+          return {
+            notificationId: Number(obj.notificationId ?? obj.notification_id ?? obj.id ?? idx + 1),
+            title: String(obj.title ?? obj.subject ?? "Notification"),
+            body: String(obj.body ?? obj.message ?? ""),
+            type: (String(obj.type ?? "other").toLowerCase() as NotificationDto["type"]),
+            isRead: Boolean(obj.isRead ?? obj.is_read ?? obj.seen ?? false),
+            linkUrl: typeof (obj.linkUrl ?? obj.link_url) === "string" ? String(obj.linkUrl ?? obj.link_url) : undefined,
+            createdAt: String(obj.createdAt ?? obj.created_at ?? new Date().toISOString()),
+          };
+        });
+        const rawUnread = raw.unreadCount ?? raw.unread_count;
+        setNotifications(
+          normalized,
+          typeof rawUnread === "number" && Number.isFinite(rawUnread) ? rawUnread : undefined
+        );
       }
     } finally {
       setLoadingNotifications(false);

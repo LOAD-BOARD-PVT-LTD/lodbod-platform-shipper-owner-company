@@ -22,6 +22,7 @@ import { appMessage as message } from "@/core/theme/feedback";
 
 interface ServerLogRow {
   tqmsRejectedDataId: number;
+  logIdentifier?: string;
   dataSource: "LODBOD" | "TQMS";
   dataType: string;
   requestType: string;
@@ -32,41 +33,45 @@ interface ServerLogRow {
   createdAt: string;
 }
 
-const SAMPLE_SERVER_LOGS: ServerLogRow[] = [
-  {
-    tqmsRejectedDataId: 9101,
-    dataSource: "TQMS",
-    dataType: "VEHICLE_SYNC",
-    requestType: "POST",
-    response: '{"status":"OK","synced":true,"vehicleNumber":"Ma Pra-03-001-Kha-4821"}',
-    responseCode: 200,
-    payload: { vehicleNumber: "Ma Pra-03-001-Kha-4821", ownerId: 201 },
-    status: "success",
-    createdAt: "2026-12-25T06:15:00Z",
-  },
-  {
-    tqmsRejectedDataId: 9102,
-    dataSource: "LODBOD",
-    dataType: "TRIP_TELEMETRY",
-    requestType: "PUT",
-    response: '{"status":"OK","tripCode":"TRP-2026-0701"}',
-    responseCode: 200,
-    payload: { tripCode: "TRP-2026-0701", speed: 48 },
-    status: "success",
-    createdAt: "2026-12-25T07:05:00Z",
-  },
-  {
-    tqmsRejectedDataId: 9103,
-    dataSource: "TQMS",
-    dataType: "VEHICLE_DOCUMENT",
-    requestType: "POST",
-    response: '{"error":"VALIDATION_ERROR","message":"Bluebook expiry date missing"}',
-    responseCode: 422,
-    payload: { vehicleNumber: "State-3-01-KA-7712", documentType: "BLUEBOOK" },
-    status: "error",
-    createdAt: "2026-12-24T16:40:00Z",
-  },
-];
+function normalizeServerLogRow(raw: unknown, idx: number): ServerLogRow {
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const code = Number(o.responseCode ?? o.status_code ?? o.statusCode ?? 200);
+  const rawPayload = o.payload;
+  const payload =
+    rawPayload && typeof rawPayload === "object" && !Array.isArray(rawPayload)
+      ? (rawPayload as Record<string, unknown>)
+      : rawPayload !== null && rawPayload !== undefined
+      ? { value: rawPayload }
+      : {};
+  const sourceRaw = String(o.dataSource ?? o.data_source ?? "LODBOD").toUpperCase();
+  const dataSource: "LODBOD" | "TQMS" = sourceRaw === "TQMS" ? "TQMS" : "LODBOD";
+  const statusRaw = String(o.status ?? "").toLowerCase();
+  const status: "success" | "error" =
+    statusRaw === "error" || statusRaw === "failed" || code >= 400 ? "error" : "success";
+  const respRaw = o.response ?? o.responseMessage ?? o.response_message ?? o.log_identifier ?? "";
+  return {
+    tqmsRejectedDataId: Number(
+      o.tqmsRejectedDataId ?? o.tqms_rejected_data_id ?? o.response_log_id ?? o.id ?? idx + 1
+    ),
+    logIdentifier:
+      typeof (o.logIdentifier ?? o.log_identifier) === "string"
+        ? String(o.logIdentifier ?? o.log_identifier)
+        : undefined,
+    dataSource,
+    dataType: String(o.dataType ?? o.data_type ?? o.entity ?? "SYSTEM"),
+    requestType: String(o.requestType ?? o.request_type ?? o.action ?? "—"),
+    response:
+      typeof respRaw === "string" && respRaw.trim()
+        ? respRaw
+        : respRaw && typeof respRaw === "object"
+        ? JSON.stringify(respRaw)
+        : `HTTP ${code}`,
+    responseCode: code,
+    payload,
+    status,
+    createdAt: String(o.createdAt ?? o.created_at ?? ""),
+  };
+}
 
 export function ServerLogsReportView() {
   const [logStatus, setLogStatus] = useState<"success" | "error">("success");
@@ -78,11 +83,16 @@ export function ServerLogsReportView() {
 
   const fetchLogs = useCallback(async () => {
     try {
-      const res = await bffProxy<ServerLogRow[]>("audit/report", {
-        query: { status: logStatus, dataSource: dataSourceFilter },
+      const res = await bffProxy<unknown>("audit/report", {
+        query: { status: logStatus, dataSource: dataSourceFilter, page: 1, limit: 100 },
       });
-      const list = unwrapList<ServerLogRow>(res.data, ["getRejectedData"]);
-      setRows(list.length > 0 ? list : SAMPLE_SERVER_LOGS);
+      if (res.success) {
+        const list = unwrapList<unknown>(res.data, ["getRejectedData", "items", "data"]);
+        setRows(list.map(normalizeServerLogRow));
+      } else {
+        setRows([]);
+        message.error(res.error?.message ?? "Failed to load server logs.");
+      }
     } finally {
       setLoading(false);
     }
@@ -101,6 +111,7 @@ export function ServerLogsReportView() {
       return (
         r.dataType.toLowerCase().includes(q) ||
         r.response.toLowerCase().includes(q) ||
+        (r.logIdentifier ?? "").toLowerCase().includes(q) ||
         String(r.tqmsRejectedDataId).includes(q)
       );
     });
@@ -135,17 +146,9 @@ export function ServerLogsReportView() {
       render: (ds: string) => <Tag color={ds === "TQMS" ? "purple" : "blue"}>{ds}</Tag>,
     },
     { title: "Data Type", dataIndex: "dataType", key: "dataType" },
-    { title: "Method", dataIndex: "requestType", key: "requestType" },
+    { title: "Request Type", dataIndex: "requestType", key: "requestType" },
     {
-      title: "Code",
-      dataIndex: "responseCode",
-      key: "responseCode",
-      render: (code: number) => (
-        <Tag color={code >= 400 ? "error" : "success"}>{code}</Tag>
-      ),
-    },
-    {
-      title: "Response",
+      title: "Response Message",
       dataIndex: "response",
       key: "response",
       ellipsis: true,
@@ -164,7 +167,15 @@ export function ServerLogsReportView() {
       ),
     },
     {
-      title: "Timestamp",
+      title: "Response Code",
+      dataIndex: "responseCode",
+      key: "responseCode",
+      render: (code: number) => (
+        <Tag color={code >= 400 ? "error" : "success"}>{code}</Tag>
+      ),
+    },
+    {
+      title: "Created At",
       dataIndex: "createdAt",
       key: "createdAt",
       render: (d: string) => formatDateTime(d),
@@ -206,7 +217,10 @@ export function ServerLogsReportView() {
         searchValue={search}
         searchPlaceholder="Search log ID, data type, or message..."
         onSearchChange={setSearch}
-        onRefresh={() => void fetchLogs()}
+        onRefresh={() => {
+          setLoading(true);
+          void fetchLogs();
+        }}
         toolbarExtra={
           <Space>
             <Select

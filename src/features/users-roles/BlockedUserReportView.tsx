@@ -8,11 +8,11 @@ import { Button,
   Tag,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import type { DriverDto, ShipperDto, VehicleOwnerDto } from "@/core/contracts/domain";
 import ConfirmModal from "@/features/shared/components/ConfirmModal";
 import DataTable from "@/features/shared/components/DataTable";
 import PageHeader from "@/features/shared/components/PageHeader";
 import { bffProxy } from "@/features/shared/utils/bffClient";
+import { normalizeDriver, normalizeShipper, normalizeVehicleOwner } from "./normalizers";
 import { computeBlockStatus, formatDateTime, unwrapList } from "./utils";
 import { appMessage as message } from "@/core/theme/feedback";
 
@@ -42,16 +42,17 @@ export function BlockedUserReportView() {
   const fetchBlocked = useCallback(async () => {
     try {
       if (activeTab === "vehicle_owner") {
-        const res = await bffProxy<VehicleOwnerDto[]>("auth/vehicle-owners", {
+        const res = await bffProxy<unknown>("auth/vehicle-owners", {
           query: { coolingPeriod: true },
         });
         if (res.success && res.data) {
-          const list = unwrapList<VehicleOwnerDto>(res.data, ["vehicleOwners"]);
+          const list = unwrapList<unknown>(res.data, ["vehicleOwners", "data", "items"]).map(
+            normalizeVehicleOwner
+          );
           setRows(
-            list.map((o, idx) => {
-              const cancelled = o.status === "BLOCKED" ? 5 : idx === 1 ? 3 : 0;
-              const blockUntil =
-                cancelled === 3 ? new Date(Date.now() + 86_400_000).toISOString() : null;
+            list.map((o) => {
+              const cancelled = o.cancelledOrders || (o.status === "BLOCKED" ? 5 : 0);
+              const blockUntil = o.blockedUntil ?? null;
               return {
                 id: o.vehicleOwnerId,
                 userId: o.userId,
@@ -68,16 +69,17 @@ export function BlockedUserReportView() {
           );
         }
       } else if (activeTab === "shipper") {
-        const res = await bffProxy<ShipperDto[]>("users/shipper", {
+        const res = await bffProxy<unknown>("users/shipper/list", {
           query: { coolingPeriod: true },
         });
         if (res.success && res.data) {
-          const list = unwrapList<ShipperDto>(res.data, ["shippers"]);
+          const list = unwrapList<unknown>(res.data, ["shippers", "data", "items"]).map(
+            normalizeShipper
+          );
           setRows(
             list.map((s) => {
-              const cancelled = s.status === "BLOCKED" ? 4 : 1;
-              const blockUntil =
-                cancelled >= 3 ? new Date(Date.now() + 86_400_000).toISOString() : null;
+              const cancelled = s.status === "BLOCKED" ? 4 : 0;
+              const blockUntil = null;
               return {
                 id: s.shipperId,
                 userId: s.userId,
@@ -94,14 +96,16 @@ export function BlockedUserReportView() {
           );
         }
       } else {
-        const res = await bffProxy<DriverDto[]>("users/driver", {
+        const res = await bffProxy<unknown>("users/drivers", {
           query: { coolingPeriod: true },
         });
         if (res.success && res.data) {
-          const list = unwrapList<DriverDto>(res.data, ["drivers"]);
+          const list = unwrapList<unknown>(res.data, ["drivers", "data", "items"]).map(
+            normalizeDriver
+          );
           setRows(
             list.map((d) => {
-              const cancelled = d.status === "BLOCKED" ? 5 : 0;
+              const cancelled = d.cancelledOrders || (d.status === "BLOCKED" ? 5 : 0);
               return {
                 id: d.driverId,
                 userId: d.userId ?? d.driverId,
@@ -111,8 +115,8 @@ export function BlockedUserReportView() {
                 extra: d.licenseNumber,
                 cancelledOrders: cancelled,
                 totalCancelledOrders: cancelled,
-                blockUntil: null,
-                blockStatus: computeBlockStatus(cancelled, null),
+                blockUntil: d.blockedUntil ?? null,
+                blockStatus: computeBlockStatus(cancelled, d.blockedUntil ?? null),
               };
             })
           );

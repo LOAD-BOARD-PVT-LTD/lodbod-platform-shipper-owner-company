@@ -8,7 +8,9 @@ import { hasPermission } from "@/core/auth/rbac";
 import { useAppStore } from "@/core/store/useAppStore";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
+import { unwrapList } from "@/features/users-roles/utils";
 import { bffProxy } from "@/features/shared/utils/bffClient";
+import { normalizePaymentPartner } from "./billingNormalizers";
 
 export interface PaymentPartnerConfig {
   paymentPartnerId: number;
@@ -58,8 +60,10 @@ export function PaymentCommissionDetailView({ partnerId }: { partnerId: string }
     const load = async () => {
       setLoading(true);
       try {
-        const res = await bffProxy<PaymentPartnerConfig[]>("payment/payment-partners");
-        const list = Array.isArray(res.data) ? res.data : [];
+        const res = await bffProxy<unknown>("payment/payment-partners");
+        const list = unwrapList<unknown>(res.data, ["items", "partners", "data"]).map(
+          normalizePaymentPartner
+        );
         const matched = list.find(
           (p) => String(p.paymentPartnerId) === String(partnerId)
         );

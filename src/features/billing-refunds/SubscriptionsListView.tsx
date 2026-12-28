@@ -21,8 +21,10 @@ import { planStyles } from "@/core/theme/tokens";
 import ConfirmModal from "@/features/shared/components/ConfirmModal";
 import DataTable from "@/features/shared/components/DataTable";
 import PageHeader from "@/features/shared/components/PageHeader";
+import { normalizeVehicle } from "@/features/fleet/api/fleetNormalizers";
 import { bffProxy } from "@/features/shared/utils/bffClient";
 import { formatDateOnly, unwrapList } from "@/features/users-roles/utils";
+import { normalizeSubscriptionPlan } from "./billingNormalizers";
 import { appMessage as message } from "@/core/theme/feedback";
 
 interface VehicleSubscriptionRow extends VehicleDto {
@@ -55,11 +57,13 @@ export function SubscriptionsListView() {
   const fetchAll = useCallback(async () => {
     try {
       const [vehRes, planRes] = await Promise.all([
-        bffProxy<VehicleDto[]>("vehicle", { query: { page: 1, limit: 50 } }),
-        bffProxy<SubscriptionPlanDto[]>("subscription/subscription-plans"),
+        bffProxy<unknown>("vehicle", { query: { page: 1, limit: 50 } }),
+        bffProxy<unknown>("subscription/subscription-plans"),
       ]);
       if (vehRes.success && vehRes.data) {
-        const list = unwrapList<VehicleDto>(vehRes.data, ["vehicles"]);
+        const list = unwrapList<unknown>(vehRes.data, ["items", "vehicles", "data"]).map(
+          normalizeVehicle
+        );
         setRows(
           list.map((v, idx) => ({
             ...v,
@@ -71,7 +75,11 @@ export function SubscriptionsListView() {
         );
       }
       if (planRes.success && planRes.data) {
-        setPlans(unwrapList<SubscriptionPlanDto>(planRes.data, ["plans"]));
+        setPlans(
+          unwrapList<unknown>(planRes.data, ["plans", "items", "data"]).map(
+            normalizeSubscriptionPlan
+          )
+        );
       }
     } finally {
       setLoading(false);
@@ -282,7 +290,6 @@ export function SubscriptionsListView() {
         onCancel={() => setPlanModalTarget(null)}
         onOk={() => form.submit()}
         confirmLoading={saving}
-        forceRender
       >
         <Form form={form} layout="vertical" onFinish={(v) => void handlePlanSave(v)}>
           <Form.Item

@@ -11,6 +11,7 @@ import DataTable from "@/features/shared/components/DataTable";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
 import { bffProxy } from "@/features/shared/utils/bffClient";
+import { normalizeDriver, normalizeVehicleOwner } from "./normalizers";
 import { unwrapList } from "./utils";
 
 export function VehicleOwnerDetailsView({ ownerId }: { ownerId: string }) {
@@ -27,13 +28,15 @@ export function VehicleOwnerDetailsView({ ownerId }: { ownerId: string }) {
       setLoading(true);
       try {
         const [ownersRes, vehRes, drvRes] = await Promise.all([
-          bffProxy<VehicleOwnerDto[]>("auth/vehicle-owners"),
-          bffProxy<VehicleDto[]>("vehicle", { query: { page: 1, limit: 50 } }),
-          bffProxy<DriverDto[]>("users/driver", { query: { page: 1, limit: 50 } }),
+          bffProxy<unknown>("auth/vehicle-owners"),
+          bffProxy<unknown>("vehicle", { query: { page: 1, limit: 50 } }),
+          bffProxy<unknown>("users/drivers", { query: { page: 1, limit: 50 } }),
         ]);
         let resolvedOwnerId = Number(ownerId);
         if (ownersRes.success && ownersRes.data) {
-          const list = unwrapList<VehicleOwnerDto>(ownersRes.data, ["vehicleOwners"]);
+          const list = unwrapList<unknown>(ownersRes.data, ["vehicleOwners", "data", "items"]).map(
+            normalizeVehicleOwner
+          );
           const found = list.find(
             (o) =>
               String(o.vehicleOwnerId) === String(ownerId) ||
@@ -46,16 +49,16 @@ export function VehicleOwnerDetailsView({ ownerId }: { ownerId: string }) {
         }
         if (vehRes.success && vehRes.data) {
           setVehicles(
-            unwrapList<VehicleDto>(vehRes.data, ["vehicles"]).filter(
+            unwrapList<VehicleDto>(vehRes.data, ["vehicles", "items", "data"]).filter(
               (v) => v.vehicleOwnerId === resolvedOwnerId
             )
           );
         }
         if (drvRes.success && drvRes.data) {
           setDrivers(
-            unwrapList<DriverDto>(drvRes.data, ["drivers"]).filter(
-              (d) => d.vehicleOwnerId === resolvedOwnerId
-            )
+            unwrapList<unknown>(drvRes.data, ["drivers", "data", "items"])
+              .map(normalizeDriver)
+              .filter((d) => d.vehicleOwnerId === resolvedOwnerId)
           );
         }
       } finally {

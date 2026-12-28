@@ -12,29 +12,37 @@ import { Button,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useRouter } from "next/navigation";
-import type { VehicleType } from "@/core/contracts/domain";
 import { color } from "@/core/theme/tokens";
 import ConfirmModal from "@/features/shared/components/ConfirmModal";
 import DataTable from "@/features/shared/components/DataTable";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
+import { unwrapList } from "@/features/users-roles/utils";
 import { fleetApi } from "../../api/fleetApi";
+import {
+  normalizeVehicleType,
+  type NormalizedVehicleType,
+} from "../../api/fleetNormalizers";
 import { appMessage as message } from "@/core/theme/feedback";
 
 export function VehicleTypeListView() {
   const router = useRouter();
-  const [types, setTypes] = useState<VehicleType[]>([]);
+  const [types, setTypes] = useState<NormalizedVehicleType[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
-  const [deleteTarget, setDeleteTarget] = useState<VehicleType | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<NormalizedVehicleType | null>(null);
   const [deleting, setDeleting] = useState(false);
 
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
       const res = await fleetApi.listVehicleTypes({ page: 1, limit: 100 });
-      if (res.success && Array.isArray(res.data)) {
-        setTypes(res.data);
+      if (res.success && res.data) {
+        setTypes(
+          unwrapList<unknown>(res.data, ["items", "vehicleTypes", "data"]).map(
+            normalizeVehicleType
+          )
+        );
       }
     } finally {
       setLoading(false);
@@ -46,8 +54,12 @@ export function VehicleTypeListView() {
     (async () => {
       try {
         const res = await fleetApi.listVehicleTypes({ page: 1, limit: 100 });
-        if (active && res.success && Array.isArray(res.data)) {
-          setTypes(res.data);
+        if (active && res.success && res.data) {
+          setTypes(
+            unwrapList<unknown>(res.data, ["items", "vehicleTypes", "data"]).map(
+              normalizeVehicleType
+            )
+          );
         }
       } finally {
         if (active) setLoading(false);
@@ -85,7 +97,13 @@ export function VehicleTypeListView() {
     }
   };
 
-  const columns: ColumnsType<VehicleType> = [
+  const columns: ColumnsType<NormalizedVehicleType> = [
+    {
+      title: "Vehicle Category",
+      dataIndex: "categoryName",
+      key: "categoryName",
+      render: (val?: string) => val || "—",
+    },
     {
       title: "Type Name",
       dataIndex: "name",
@@ -93,29 +111,22 @@ export function VehicleTypeListView() {
       render: (val: string) => <Typography.Text strong>{val}</Typography.Text>,
     },
     {
-      title: "Category",
-      dataIndex: "categoryName",
-      key: "categoryName",
-      render: (val?: string) => val || "—",
+      title: "No. of Tires",
+      key: "tireCount",
+      render: (_, r) => r.tireCount ?? r.axleCount ?? "—",
     },
     {
-      title: "Capacity",
+      title: "Vehicle Capacity",
       key: "capacity",
       render: (_, r) =>
         r.capacity !== undefined ? `${r.capacity} ${r.unitName || "Ton"}` : "—",
     },
     {
-      title: "Axles",
-      dataIndex: "axleCount",
-      key: "axleCount",
-      render: (val?: number) => val ?? "—",
-    },
-    {
-      title: "Dimensions (L × W × H ft)",
+      title: "Dimension (L × B × H)",
       key: "dims",
       render: (_, r) =>
         r.lengthFt && r.widthFt && r.heightFt
-          ? `${r.lengthFt} × ${r.widthFt} × ${r.heightFt}`
+          ? `${r.lengthFt} × ${r.widthFt} × ${r.heightFt} ft`
           : "—",
     },
     {
@@ -178,7 +189,7 @@ export function VehicleTypeListView() {
         }
       />
 
-      <DataTable<VehicleType>
+      <DataTable<NormalizedVehicleType>
         rowKey="vehicleTypeId"
         columns={columns}
         dataSource={filtered}

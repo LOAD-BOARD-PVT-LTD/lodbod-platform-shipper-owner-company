@@ -29,6 +29,9 @@ import { useAppStore } from "@/core/store/useAppStore";
 import MapCanvas from "@/features/shared/components/MapCanvas";
 import NepaliDateInput from "@/features/shared/components/NepaliDateInput";
 import PageHeader from "@/features/shared/components/PageHeader";
+import { normalizeVehicleType } from "@/features/fleet/api/fleetNormalizers";
+import { normalizeShipper } from "@/features/users-roles/normalizers";
+import { unwrapList } from "@/features/users-roles/utils";
 import { bffFetch, bffProxy } from "@/features/shared/utils/bffClient";
 import { SHIPMENT_MATERIALS, SHIPMENT_NATURES } from "./constants";
 import { appMessage as message } from "@/core/theme/feedback";
@@ -88,15 +91,24 @@ export function OrderTableEntryView() {
   ]);
 
   useEffect(() => {
-    bffFetch<VehicleType[]>("reference/vehicle-types").then((res) => {
-      if (res.success && Array.isArray(res.data) && res.data.length > 0) {
-        setVehicleTypes(res.data);
+    bffFetch<unknown>("reference/vehicle-types").then((res) => {
+      if (res.success && res.data) {
+        const list = unwrapList<unknown>(res.data, ["items", "vehicleTypes", "data"]).map(
+          normalizeVehicleType
+        );
+        if (list.length > 0) setVehicleTypes(list);
       }
     });
     if (!shipperUser) {
-      bffProxy<ShipperDto[]>("users/shipper", { query: { page: 1, limit: 100 } }).then(
+      bffProxy<unknown>("users/shipper/list", { query: { page: 1, limit: 100 } }).then(
         (res) => {
-          if (res.success && Array.isArray(res.data)) setShippers(res.data);
+          if (res.success && res.data) {
+            setShippers(
+              unwrapList<unknown>(res.data, ["shippers", "data", "items"]).map(
+                normalizeShipper
+              )
+            );
+          }
         }
       );
     }

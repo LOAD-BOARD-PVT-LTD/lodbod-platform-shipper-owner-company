@@ -791,7 +791,39 @@ export class MockRestAdapter implements BackendRestAdapter {
             ? okEnvelope(found as unknown as TRes)
             : errEnvelope("NOT_FOUND", "Bid request not found.");
         }
-        const paged = paginate(state.bidRequests, query);
+        const statusRaw = query.status ? String(query.status).toLowerCase().trim() : "";
+        let source = state.bidRequests;
+        if (statusRaw) {
+          const tokens = statusRaw.split(",").map((s) => s.trim()).filter(Boolean);
+          const wanted = new Set<string>();
+          for (const tok of tokens) {
+            if (tok === "created" || tok === "bidding_in_progress" || tok === "canceled_by_vehicle_owner" || tok === "new") {
+              wanted.add("NEW");
+            } else if (
+              tok === "bidding_accepted" ||
+              tok === "acknowledge_pending_of_bidder" ||
+              tok === "acknowledge_pending_of_shipper" ||
+              tok === "accepted" ||
+              tok === "payment_accepted" ||
+              tok === "paid"
+            ) {
+              wanted.add("ACCEPTED");
+              wanted.add("PAID");
+            } else if (tok === "expired") {
+              wanted.add("EXPIRED");
+            } else if (tok === "canceled_by_shipper" || tok === "cancelled") {
+              wanted.add("CANCELLED");
+            } else {
+              wanted.add(tok.toUpperCase());
+            }
+          }
+          if (wanted.size > 0) {
+            source = state.bidRequests.filter((b) => wanted.has(b.status.toUpperCase()));
+          }
+        } else if (path === "order/bid-request/new") {
+          source = state.bidRequests.filter((b) => b.status === "NEW");
+        }
+        const paged = paginate(source, query);
         return okEnvelope(paged.data as unknown as TRes, paged.meta);
       }
       if (method === "POST") {
@@ -863,6 +895,10 @@ export class MockRestAdapter implements BackendRestAdapter {
       return okEnvelope(paged.data as unknown as TRes, paged.meta);
     }
 
+    if (method === "PUT" && path.startsWith("order/extend-expiry-time/")) {
+      return okEnvelope({ extended: true } as unknown as TRes);
+    }
+
     if (path === "order" || path.startsWith("order/")) {
       const id = extractId(path);
       if (method === "GET") {
@@ -924,7 +960,7 @@ export class MockRestAdapter implements BackendRestAdapter {
     if (path.startsWith("users/driver")) {
       const id = extractId(path);
       if (method === "GET") {
-        if (id) {
+        if (id && path !== "users/drivers") {
           const found = state.drivers.find((d) => d.driverId === id);
           return found ? okEnvelope(found as unknown as TRes) : errEnvelope("NOT_FOUND", "Driver not found.");
         }
@@ -965,7 +1001,7 @@ export class MockRestAdapter implements BackendRestAdapter {
     if (path.startsWith("users/shipper")) {
       const id = extractId(path);
       if (method === "GET") {
-        if (id) {
+        if (id && path !== "users/shipper/list") {
           const found = state.shippers.find((s) => s.shipperId === id);
           return found ? okEnvelope(found as unknown as TRes) : errEnvelope("NOT_FOUND", "Shipper not found.");
         }

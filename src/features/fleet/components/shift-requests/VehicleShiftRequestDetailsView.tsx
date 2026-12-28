@@ -17,7 +17,9 @@ import { color } from "@/core/theme/tokens";
 import ConfirmModal from "@/features/shared/components/ConfirmModal";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
+import { unwrapList } from "@/features/users-roles/utils";
 import { fleetApi } from "../../api/fleetApi";
+import { normalizeShiftRequest } from "../../api/fleetNormalizers";
 import { formatDualDate } from "../../utils/plateNumber";
 import { appMessage as message } from "@/core/theme/feedback";
 
@@ -31,8 +33,11 @@ export function VehicleShiftRequestDetailsView({ requestId }: { requestId: strin
     setLoading(true);
     try {
       const res = await fleetApi.listShiftRequests({ page: 1, limit: 100 });
-      if (res.success && Array.isArray(res.data)) {
-        const found = res.data.find(
+      if (res.success && res.data) {
+        const list = unwrapList<unknown>(res.data, ["items", "shiftRequests", "data"]).map(
+          normalizeShiftRequest
+        );
+        const found = list.find(
           (r) => String(r.shiftRequestId) === String(requestId)
         );
         setRequestItem(found ?? null);
@@ -47,8 +52,11 @@ export function VehicleShiftRequestDetailsView({ requestId }: { requestId: strin
     (async () => {
       try {
         const res = await fleetApi.listShiftRequests({ page: 1, limit: 100 });
-        if (active && res.success && Array.isArray(res.data)) {
-          const found = res.data.find(
+        if (active && res.success && res.data) {
+          const list = unwrapList<unknown>(res.data, ["items", "shiftRequests", "data"]).map(
+            normalizeShiftRequest
+          );
+          const found = list.find(
             (r) => String(r.shiftRequestId) === String(requestId)
           );
           setRequestItem(found ?? null);

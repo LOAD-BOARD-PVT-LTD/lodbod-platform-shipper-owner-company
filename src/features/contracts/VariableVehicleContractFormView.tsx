@@ -20,6 +20,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import type { ContractDto, VehicleType } from "@/core/contracts/domain";
 import NepaliDateInput from "@/features/shared/components/NepaliDateInput";
 import PageHeader from "@/features/shared/components/PageHeader";
+import { normalizeVehicleType } from "@/features/fleet/api/fleetNormalizers";
+import { unwrapList } from "@/features/users-roles/utils";
 import { bffFetch, bffProxy } from "@/features/shared/utils/bffClient";
 import RichTextEditor from "./RichTextEditor";
 import { appMessage as message } from "@/core/theme/feedback";
@@ -68,22 +70,32 @@ export function VariableVehicleContractFormView({ mode }: { mode: "add" | "edit"
 
         if (!active) return;
 
-        if (vtRes.success && Array.isArray(vtRes.data)) {
-          setVehicleTypes(vtRes.data);
+        const vtList =
+          vtRes.success && vtRes.data
+            ? unwrapList<unknown>(vtRes.data, ["items", "vehicleTypes", "data"]).map(
+                normalizeVehicleType
+              )
+            : [];
+        if (vtList.length > 0) {
+          setVehicleTypes(vtList);
         }
 
-        if (mode === "edit" && contractsRes?.success && Array.isArray(contractsRes.data)) {
-          const varList = contractsRes.data.filter(
+        const contractList =
+          mode === "edit" && contractsRes?.success && contractsRes.data
+            ? unwrapList<ContractDto>(contractsRes.data, ["items", "contracts", "data"])
+            : [];
+        if (mode === "edit" && contractList.length > 0) {
+          const varList = contractList.filter(
             (c) => c.contractType === "VARIABLE_VEHICLE"
           );
           let target: ContractDto | undefined;
           if (idParam) {
             target =
               varList.find((c) => String(c.contractId) === idParam) ??
-              contractsRes.data.find((c) => String(c.contractId) === idParam);
+              contractList.find((c) => String(c.contractId) === idParam);
           } else {
             // Graceful fallback if ?id= is omitted
-            target = varList[0] ?? contractsRes.data[0];
+            target = varList[0] ?? contractList[0];
             setMissingIdFallback(true);
           }
 
@@ -93,7 +105,7 @@ export function VariableVehicleContractFormView({ mode }: { mode: "add" | "edit"
             setEndDate(target.endDate);
             form.setFieldsValue({
               partyName: target.partyName,
-              vehicleTypeId: vtRes.data?.[0]?.vehicleTypeId ?? 1,
+              vehicleTypeId: vtList[0]?.vehicleTypeId ?? 1,
               totalVehicles: target.totalVehicles ?? 3,
               rateAmount: target.rateAmount ?? 45,
               rateUnit: target.rateUnit ?? "Per Km",

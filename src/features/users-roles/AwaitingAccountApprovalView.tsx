@@ -12,13 +12,14 @@ import { Button,
 import type { ColumnsType } from "antd/es/table";
 import { useRouter } from "next/navigation";
 import { hasPermission } from "@/core/auth/rbac";
-import type { UserEntity } from "@/core/contracts/auth";
 import { useAppStore } from "@/core/store/useAppStore";
 import ConfirmModal from "@/features/shared/components/ConfirmModal";
 import DataTable from "@/features/shared/components/DataTable";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
+import { extractListTotal } from "@/features/orders/orderUtils";
 import { bffProxy } from "@/features/shared/utils/bffClient";
+import { normalizePlatformUser } from "./normalizers";
 import { formatDateOnly, unwrapList } from "./utils";
 import { appMessage as message } from "@/core/theme/feedback";
 
@@ -36,6 +37,7 @@ export function AwaitingAccountApprovalView() {
   const router = useRouter();
   const userProfile = useAppStore((s) => s.userProfile);
   const [rows, setRows] = useState<ApprovalRow[]>([]);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
@@ -50,11 +52,16 @@ export function AwaitingAccountApprovalView() {
 
   const fetchQueue = useCallback(async () => {
     try {
-      const res = await bffProxy<UserEntity[]>("users/account-approval", {
+      const res = await bffProxy<unknown>("users/account-approval", {
         query: { page, limit: pageSize, search: search || undefined },
       });
       if (res.success && res.data) {
-        const list = unwrapList<UserEntity>(res.data, ["users", "awaitingAccountApproval"]);
+        const list = unwrapList<unknown>(res.data, [
+          "users",
+          "awaitingAccountApproval",
+          "data",
+          "items",
+        ]).map(normalizePlatformUser);
         const mapped: ApprovalRow[] = list
           .filter((u) => !u.isApproved || list.length <= 5)
           .map((u) => ({
@@ -66,8 +73,10 @@ export function AwaitingAccountApprovalView() {
             email: u.email,
             roleCode: u.roles?.[0]?.roleCode ?? "SHIPPER",
             isApproved: Boolean(u.isApproved),
+            createdAt: u.createdAt,
           }));
         setRows(mapped);
+        setTotal(res.meta?.total ?? extractListTotal(res.data, mapped.length));
       }
     } finally {
       setLoading(false);
@@ -216,7 +225,7 @@ export function AwaitingAccountApprovalView() {
         loading={loading}
         page={page}
         pageSize={pageSize}
-        total={filtered.length}
+        total={search ? filtered.length : total}
         onPageChange={(p, s) => {
           setPage(p);
           setPageSize(s);
@@ -227,7 +236,10 @@ export function AwaitingAccountApprovalView() {
           setSearch(val);
           setPage(1);
         }}
-        onRefresh={() => void fetchQueue()}
+        onRefresh={() => {
+          setLoading(true);
+          void fetchQueue();
+        }}
       />
 
       <ConfirmModal

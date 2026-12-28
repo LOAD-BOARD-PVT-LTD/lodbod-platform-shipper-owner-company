@@ -2,6 +2,12 @@ import { getRestAdapter } from "@/core/adapters/factory";
 import { getAuthenticatedBffContext } from "@/core/auth/bffSessionHelper";
 import { makeGeoKey, reverseGeocodeBatch } from "@/core/cache/geoCache";
 import type { GeoCoordinate, TripDto, VehicleLocationPoint } from "@/core/contracts/domain";
+import {
+  normalizeTrip,
+  normalizeVehicleLocation,
+} from "@/features/fleet/api/fleetNormalizers";
+import { extractListTotal } from "@/features/orders/orderUtils";
+import { unwrapList } from "@/features/users-roles/utils";
 
 async function resolveTripLabelsBatch(trips: TripDto[]): Promise<TripDto[]> {
   if (!trips.length) return [];
@@ -45,7 +51,7 @@ export async function loadTripsWithLabelsServer(options?: {
 
   const adapter = getRestAdapter();
   const path = options?.completedOnly ? "trip/completed-trip" : "trip";
-  const res = await adapter.request<undefined, TripDto[]>("GET", path, {
+  const res = await adapter.request<undefined, unknown>("GET", path, {
     query: {
       page: 1,
       limit: options?.limit ?? 50,
@@ -54,14 +60,17 @@ export async function loadTripsWithLabelsServer(options?: {
     ctx: { accessToken: ctx.accessToken },
   });
 
-  if (!res.success || !Array.isArray(res.data)) {
+  if (!res.success || !res.data) {
     return { trips: [], total: 0 };
   }
 
-  const enriched = await resolveTripLabelsBatch(res.data);
+  const normalized = unwrapList<unknown>(res.data, ["items", "trips", "data"]).map(
+    normalizeTrip
+  );
+  const enriched = await resolveTripLabelsBatch(normalized);
   return {
     trips: enriched,
-    total: res.meta?.total ?? enriched.length,
+    total: res.meta?.total ?? extractListTotal(res.data, enriched.length),
   };
 }
 
@@ -86,10 +95,14 @@ export async function loadTripDetailWithLabelsServer(id: string | number): Promi
     return { trip: null, routeCoords: [] };
   }
 
-  const [enriched] = await resolveTripLabelsBatch([tripRes.data]);
+  const [enriched] = await resolveTripLabelsBatch([normalizeTrip(tripRes.data)]);
+  const coordsList =
+    coordsRes.success && coordsRes.data
+      ? unwrapList<GeoCoordinate>(coordsRes.data, ["items", "coords", "data"])
+      : [];
   const routeCoords =
-    coordsRes.success && Array.isArray(coordsRes.data)
-      ? coordsRes.data
+    coordsList.length > 0
+      ? coordsList
       : [
           { lat: enriched.pickupLat, lng: enriched.pickupLng },
           ...(enriched.currentLat && enriched.currentLng
@@ -119,6 +132,10 @@ export async function loadShipmentTrackingInitialServer(): Promise<{
   return {
     trips: tripsRes.trips,
     vehicleLocations:
-      locRes.success && Array.isArray(locRes.data) ? locRes.data : [],
+      locRes.success && locRes.data
+        ? unwrapList<unknown>(locRes.data, ["items", "locations", "data"]).map(
+            normalizeVehicleLocation
+          )
+        : [],
   };
 }

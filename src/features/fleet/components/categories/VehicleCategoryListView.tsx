@@ -18,7 +18,9 @@ import ConfirmModal from "@/features/shared/components/ConfirmModal";
 import DataTable from "@/features/shared/components/DataTable";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
+import { unwrapList } from "@/features/users-roles/utils";
 import { fleetApi } from "../../api/fleetApi";
+import { normalizeVehicleCategory } from "../../api/fleetNormalizers";
 import { formatDualDate } from "../../utils/plateNumber";
 import { appMessage as message } from "@/core/theme/feedback";
 
@@ -34,8 +36,12 @@ export function VehicleCategoryListView() {
     setLoading(true);
     try {
       const res = await fleetApi.listVehicleCategories({ page: 1, limit: 100 });
-      if (res.success && Array.isArray(res.data)) {
-        setCategories(res.data);
+      if (res.success && res.data) {
+        setCategories(
+          unwrapList<unknown>(res.data, ["items", "categories", "data"]).map(
+            normalizeVehicleCategory
+          )
+        );
       }
     } finally {
       setLoading(false);
@@ -47,8 +53,12 @@ export function VehicleCategoryListView() {
     (async () => {
       try {
         const res = await fleetApi.listVehicleCategories({ page: 1, limit: 100 });
-        if (active && res.success && Array.isArray(res.data)) {
-          setCategories(res.data);
+        if (active && res.success && res.data) {
+          setCategories(
+            unwrapList<unknown>(res.data, ["items", "categories", "data"]).map(
+              normalizeVehicleCategory
+            )
+          );
         }
       } finally {
         if (active) setLoading(false);

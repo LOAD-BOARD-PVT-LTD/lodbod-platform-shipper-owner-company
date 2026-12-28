@@ -7,7 +7,8 @@ import {
   RedoOutlined,
   TableOutlined,
   UploadOutlined,
-  } from "@ant-design/icons";
+  UserOutlined,
+} from "@ant-design/icons";
 import {
   Button,
   Form,
@@ -23,7 +24,7 @@ import {
 import type { ColumnsType } from "antd/es/table";
 import { useRouter } from "next/navigation";
 import { hasPermission, isVehicleOwner } from "@/core/auth/rbac";
-import type { BidItemDto, BidRequestDto, OrderDto, VehicleDto } from "@/core/contracts/domain";
+import type { BidItemDto, VehicleDto } from "@/core/contracts/domain";
 import { useAppStore } from "@/core/store/useAppStore";
 import { color } from "@/core/theme/tokens";
 import ConfirmModal from "@/features/shared/components/ConfirmModal";
@@ -32,83 +33,156 @@ import FilterDrawer from "@/features/shared/components/FilterDrawer";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
 import { bffProxy } from "@/features/shared/utils/bffClient";
+import { unwrapList } from "@/features/users-roles/utils";
 import { formatNpr } from "./constants";
 import { appMessage as message } from "@/core/theme/feedback";
+import {
+  extractListTotal,
+  formatScheduleWindow,
+  isTimestampExpired,
+  normalizeRequestOrderList,
+  type NormalizedRequestOrderRow,
+} from "./orderUtils";
 
 type ShipperTabKey = "active" | "accepted" | "drafts" | "expired";
 type OwnerTabKey = "available" | "my_bids";
+
+const SHIPPER_TAB_STATUS_QUERY: Record<Exclude<ShipperTabKey, "drafts">, string> = {
+  active: "created,bidding_in_progress,canceled_by_vehicle_owner",
+  accepted: "bidding_accepted,acknowledge_pending_of_bidder,acknowledge_pending_of_shipper",
+  expired: "expired",
+};
 
 export function OrdersDashboardView() {
   const router = useRouter();
   const userProfile = useAppStore((s) => s.userProfile);
   const ownerMode = isVehicleOwner(userProfile);
   const canCreate = hasPermission(userProfile, ["bid_request:create", "order:create"]);
+  const canViewDetail = hasPermission(userProfile, [
+    "bid_request:detail",
+    "bid_request:delete",
+    "bid_request:update",
+    "order:detail",
+  ]);
+  const canReprocess = hasPermission(userProfile, "bid_request:update");
 
   const [shipperTab, setShipperTab] = useState<ShipperTabKey>("active");
   const [ownerTab, setOwnerTab] = useState<OwnerTabKey>("available");
 
   const [loading, setLoading] = useState(true);
-  const [orders, setOrders] = useState<OrderDto[]>([]);
-  const [bidRequests, setBidRequests] = useState<BidRequestDto[]>([]);
-  const [bids, setBids] = useState<BidItemDto[]>([]);
+  const [rows, setRows] = useState<NormalizedRequestOrderRow[]>([]);
+  const [drafts, setDrafts] = useState<NormalizedRequestOrderRow[]>([]);
+  const [ownerBids, setOwnerBids] = useState<BidItemDto[]>([]);
   const [vehicles, setVehicles] = useState<VehicleDto[]>([]);
+  const [total, setTotal] = useState(0);
 
   const [search, setSearch] = useState("");
   const [filterOpen, setFilterOpen] = useState(false);
   const [statusFilter, setStatusFilter] = useState<string | undefined>(undefined);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
+  const [reprocessingId, setReprocessingId] = useState<number | null>(null);
 
   // Cancel confirm
-  const [cancelTarget, setCancelTarget] = useState<{ type: "order" | "bid"; id: number; label: string } | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<{
+    type: "order" | "bid";
+    id: number;
+    label: string;
+  } | null>(null);
   const [cancelling, setCancelling] = useState(false);
 
   // Owner place-bid modal
-  const [bidModalReq, setBidModalReq] = useState<BidRequestDto | null>(null);
+  const [bidModalReq, setBidModalReq] = useState<NormalizedRequestOrderRow | null>(null);
   const [bidSubmitting, setBidSubmitting] = useState(false);
   const [bidForm] = Form.useForm();
 
-  const fetchAll = useCallback(async () => {
-    const [ordersRes, bidReqsRes, bidsRes, vehRes] = await Promise.all([
-      bffProxy<OrderDto[]>("order", { query: { page: 1, limit: 100 } }),
-      bffProxy<BidRequestDto[]>("order/bid-request", { query: { page: 1, limit: 100 } }),
-      bffProxy<BidItemDto[]>("order/bids", { query: { page: 1, limit: 100 } }),
-      ownerMode
-        ? bffProxy<VehicleDto[]>("vehicle", { query: { page: 1, limit: 100 } })
-        : Promise.resolve(null),
-    ]);
+  const fetchTabData = useCallback(async () => {
+    if (ownerMode) {
+      const [availRes, bidsRes, vehRes] = await Promise.all([
+        bffProxy<unknown>("order/bid-request/new", { query: { page, limit: pageSize } }),
+        bffProxy<unknown>("order/bids", { query: { page, limit: pageSize } }),
+        bffProxy<unknown>("vehicle", { query: { page: 1, limit: 100 } }),
+      ]);
+      const availRows = availRes.success && availRes.data ? normalizeRequestOrderList(availRes.data) : [];
+      const bidsList = bidsRes.success && bidsRes.data ? unwrapList<BidItemDto>(bidsRes.data, ["items", "bids"]) : [];
+      const vehList = vehRes.success && vehRes.data ? unwrapList<VehicleDto>(vehRes.data, ["items", "vehicles"]) : [];
+      return {
+        kind: "owner" as const,
+        rows: availRows,
+        total:
+          ownerTab === "available"
+            ? availRes.meta?.total ?? extractListTotal(availRes.data, availRows.length)
+            : bidsRes.meta?.total ?? extractListTotal(bidsRes.data, bidsList.length),
+        bids: bidsList,
+        vehicles: vehList,
+      };
+    }
+
+    if (shipperTab === "drafts") {
+      const draftsRes = await bffProxy<unknown>("order", {
+        query: { status: "draft", page, limit: pageSize },
+      });
+      const draftRows = draftsRes.success && draftsRes.data ? normalizeRequestOrderList(draftsRes.data) : [];
+      return {
+        kind: "drafts" as const,
+        drafts: draftRows,
+        total: draftsRes.meta?.total ?? extractListTotal(draftsRes.data, draftRows.length),
+      };
+    }
+
+    const reqRes = await bffProxy<unknown>("order/requestandorder", {
+      query: {
+        status: statusFilter || SHIPPER_TAB_STATUS_QUERY[shipperTab],
+        page,
+        limit: pageSize,
+      },
+    });
+    const list = reqRes.success && reqRes.data ? normalizeRequestOrderList(reqRes.data) : [];
     return {
-      orders: ordersRes.success && Array.isArray(ordersRes.data) ? ordersRes.data : null,
-      bidRequests:
-        bidReqsRes.success && Array.isArray(bidReqsRes.data) ? bidReqsRes.data : null,
-      bids: bidsRes.success && Array.isArray(bidsRes.data) ? bidsRes.data : null,
-      vehicles:
-        vehRes && vehRes.success && Array.isArray(vehRes.data) ? vehRes.data : null,
+      kind: "requests" as const,
+      rows: list,
+      total: reqRes.meta?.total ?? extractListTotal(reqRes.data, list.length),
     };
-  }, [ownerMode]);
+  }, [ownerMode, ownerTab, shipperTab, statusFilter, page, pageSize]);
 
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const result = await fetchAll();
-      if (result.orders) setOrders(result.orders);
-      if (result.bidRequests) setBidRequests(result.bidRequests);
-      if (result.bids) setBids(result.bids);
-      if (result.vehicles) setVehicles(result.vehicles);
+      const result = await fetchTabData();
+      if (result.kind === "owner") {
+        setRows(result.rows);
+        setOwnerBids(result.bids);
+        setVehicles(result.vehicles);
+        setTotal(result.total);
+      } else if (result.kind === "drafts") {
+        setDrafts(result.drafts);
+        setTotal(result.total);
+      } else {
+        setRows(result.rows);
+        setTotal(result.total);
+      }
     } finally {
       setLoading(false);
     }
-  }, [fetchAll]);
+  }, [fetchTabData]);
 
   useEffect(() => {
     let active = true;
-    fetchAll()
+    fetchTabData()
       .then((result) => {
         if (!active) return;
-        if (result.orders) setOrders(result.orders);
-        if (result.bidRequests) setBidRequests(result.bidRequests);
-        if (result.bids) setBids(result.bids);
-        if (result.vehicles) setVehicles(result.vehicles);
+        if (result.kind === "owner") {
+          setRows(result.rows);
+          setOwnerBids(result.bids);
+          setVehicles(result.vehicles);
+          setTotal(result.total);
+        } else if (result.kind === "drafts") {
+          setDrafts(result.drafts);
+          setTotal(result.total);
+        } else {
+          setRows(result.rows);
+          setTotal(result.total);
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -116,7 +190,25 @@ export function OrdersDashboardView() {
     return () => {
       active = false;
     };
-  }, [fetchAll]);
+  }, [fetchTabData]);
+
+  const handleReProcess = async (specId: number) => {
+    setReprocessingId(specId);
+    try {
+      const res = await bffProxy(`order/extend-expiry-time/${specId}`, {
+        method: "PUT",
+        body: {},
+      });
+      if (res.success) {
+        message.success("Request extended for 1 hour.");
+        await loadData();
+      } else {
+        message.error(res.error?.message ?? "Cannot extend expiry time. Please try again.");
+      }
+    } finally {
+      setReprocessingId(null);
+    }
+  };
 
   const handleCancelConfirm = async () => {
     if (!cancelTarget) return;
@@ -134,7 +226,7 @@ export function OrdersDashboardView() {
           message.error(res.error?.message ?? "Failed to cancel order");
         }
       } else {
-        const res = await bffProxy(`order/bids`, {
+        const res = await bffProxy("order/bids", {
           method: "PUT",
           body: { bidId: cancelTarget.id, status: "CANCELLED" },
         });
@@ -151,7 +243,11 @@ export function OrdersDashboardView() {
     }
   };
 
-  const handlePlaceBid = async (values: { vehicleId: number; bidAmount: number; remarks?: string }) => {
+  const handlePlaceBid = async (values: {
+    vehicleId: number;
+    bidAmount: number;
+    remarks?: string;
+  }) => {
     if (!bidModalReq) return;
     setBidSubmitting(true);
     try {
@@ -162,7 +258,7 @@ export function OrdersDashboardView() {
           bidRequestId: bidModalReq.bidRequestId,
           orderId: bidModalReq.orderId,
           vehicleId: values.vehicleId,
-          vehicleNumber: selectedVehicle?.vehicleNumber ?? "Ma Pra-03-001-Kha-4821",
+          vehicleNumber: selectedVehicle?.vehicleNumber ?? "",
           bidAmount: values.bidAmount,
           remarks: values.remarks ?? "",
         },
@@ -180,269 +276,335 @@ export function OrdersDashboardView() {
     }
   };
 
-  // Filtered datasets for Shipper / Admin view
-  const filteredBidRequests = useMemo(() => {
+  const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return bidRequests.filter((br) => {
-      const matchesTab =
-        shipperTab === "active"
-          ? br.status === "NEW"
-          : shipperTab === "accepted"
-          ? br.status === "ACCEPTED" || br.status === "PAID"
-          : shipperTab === "expired"
-          ? br.status === "EXPIRED"
-          : false;
-      if (!matchesTab) return false;
-      if (statusFilter && br.status !== statusFilter) return false;
-      if (!q) return true;
-      return (
-        br.orderCode.toLowerCase().includes(q) ||
-        br.pickupLocation.toLowerCase().includes(q) ||
-        br.deliveryLocation.toLowerCase().includes(q) ||
-        br.vehicleTypeName.toLowerCase().includes(q) ||
-        br.shipperName.toLowerCase().includes(q)
-      );
-    });
-  }, [bidRequests, shipperTab, statusFilter, search]);
+    if (!q) return rows;
+    return rows.filter(
+      (r) =>
+        r.needNumber.toLowerCase().includes(q) ||
+        r.requestNumber.toLowerCase().includes(q) ||
+        r.vehicleTypeName.toLowerCase().includes(q) ||
+        r.pickup.toLowerCase().includes(q) ||
+        r.drop.toLowerCase().includes(q) ||
+        r.createdBy.toLowerCase().includes(q) ||
+        r.orderType.toLowerCase().includes(q)
+    );
+  }, [rows, search]);
 
-  const filteredDraftOrders = useMemo(() => {
+  const filteredDrafts = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return orders.filter((o) => {
-      if (o.status !== "DRAFT") return false;
-      if (!q) return true;
-      return (
-        o.orderCode.toLowerCase().includes(q) ||
-        o.pickup.locationName.toLowerCase().includes(q) ||
-        o.delivery.locationName.toLowerCase().includes(q)
-      );
-    });
-  }, [orders, search]);
+    if (!q) return drafts;
+    return drafts.filter(
+      (o) =>
+        o.needNumber.toLowerCase().includes(q) ||
+        o.pickup.toLowerCase().includes(q) ||
+        o.drop.toLowerCase().includes(q) ||
+        o.createdBy.toLowerCase().includes(q)
+    );
+  }, [drafts, search]);
 
-  // Vehicle owner datasets
-  const availableLoads = useMemo(() => {
+  const filteredOwnerBids = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return bidRequests.filter((br) => {
-      if (br.status !== "NEW") return false;
-      if (statusFilter && br.status !== statusFilter) return false;
+    return ownerBids.filter((b) => {
+      if (statusFilter && b.status.toUpperCase() !== statusFilter.toUpperCase()) return false;
       if (!q) return true;
       return (
-        br.orderCode.toLowerCase().includes(q) ||
-        br.pickupLocation.toLowerCase().includes(q) ||
-        br.deliveryLocation.toLowerCase().includes(q) ||
-        br.vehicleTypeName.toLowerCase().includes(q)
-      );
-    });
-  }, [bidRequests, statusFilter, search]);
-
-  const ownerBids = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return bids.filter((b) => {
-      if (statusFilter && b.status !== statusFilter) return false;
-      if (!q) return true;
-      return (
-        b.vehicleNumber.toLowerCase().includes(q) ||
-        b.vehicleOwnerName.toLowerCase().includes(q) ||
+        (b.vehicleNumber ?? "").toLowerCase().includes(q) ||
+        (b.vehicleOwnerName ?? "").toLowerCase().includes(q) ||
         String(b.bidRequestId).includes(q)
       );
     });
-  }, [bids, statusFilter, search]);
+  }, [ownerBids, statusFilter, search]);
 
-  const bidRequestColumns: ColumnsType<BidRequestDto> = [
-    {
-      title: "Order / Request",
-      dataIndex: "orderCode",
-      render: (_, r) => (
-        <div>
-          <Typography.Text strong>{r.orderCode}</Typography.Text>
-          <div style={{ fontSize: 12, color: color.TEXT }}>REQ-{r.bidRequestId}</div>
-        </div>
-      ),
-    },
-    {
-      title: "Route (Pickup → Delivery)",
-      key: "route",
-      render: (_, r) => (
-        <div>
-          <div>{r.pickupLocation}</div>
-          <div style={{ fontSize: 12, color: color.TEXT }}>→ {r.deliveryLocation}</div>
-        </div>
-      ),
-    },
-    {
-      title: "Vehicle & Weight",
-      key: "vehicle",
-      render: (_, r) => (
-        <div>
-          <div>{r.vehicleTypeName}</div>
-          <Tag>{`${r.weight} ${r.unitName}`}</Tag>
-        </div>
-      ),
-    },
-    {
-      title: "Offer Price",
-      dataIndex: "offerPrice",
-      render: (val: number) => <Typography.Text strong>{formatNpr(val)}</Typography.Text>,
-    },
-    {
-      title: "Bids",
-      dataIndex: "bidCount",
-      render: (cnt: number) => <Tag color="orange">{cnt} Bids</Tag>,
-    },
-    {
-      title: "Status",
-      dataIndex: "status",
-      render: (s: string) => <StatusTag status={s} />,
-    },
-    {
-      title: "Actions",
-      key: "actions",
-      fixed: "right",
-      render: (_, r) => (
-        <Space size="small" wrap>
-          {r.status === "EXPIRED" ? (
-            <Button
-              size="small"
-              type="link"
-              onClick={() => router.push(`/orders/expired-request/${r.bidRequestId}`)}
-            >
-              Manage Expired
-            </Button>
-          ) : (
-            <Button
-              size="small"
-              type="link"
-              onClick={() => router.push(`/orders/bid-requests/${r.bidRequestId}`)}
-            >
-              View Bids
-            </Button>
-          )}
-          <Button
-            size="small"
-            type="link"
-            onClick={() =>
-              router.push(`/orders/history/${r.orderId}?bidRequestId=${r.bidRequestId}`)
-            }
-          >
-            History
-          </Button>
-          <Button
-            size="small"
-            type="link"
-            icon={<RedoOutlined />}
-            onClick={() => router.push(`/orders/create?orderId=${r.orderId}&action=repeat`)}
-          >
-            Repeat
-          </Button>
-          {r.status === "NEW" && (
-            <Button
-              size="small"
-              type="link"
-              danger
-              onClick={() =>
-                setCancelTarget({ type: "order", id: r.orderId, label: r.orderCode })
-              }
-            >
-              Cancel
-            </Button>
-          )}
-        </Space>
-      ),
-    },
-  ];
+  const renderBidsBadge = (cnt: number) => (
+    <div
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 6,
+        borderRadius: 15,
+        padding: "4px 10px",
+        backgroundColor: "#F8F8F8",
+        fontSize: 12,
+        whiteSpace: "nowrap",
+      }}
+    >
+      {cnt === 0 ? (
+        <span>Waiting</span>
+      ) : (
+        <>
+          <UserOutlined style={{ color: color.PRIMARY }} />
+          <span>{cnt} Bids</span>
+        </>
+      )}
+    </div>
+  );
 
-  const draftColumns: ColumnsType<OrderDto> = [
+  // Exact 12 production columns for Super Admin / Shipper Requests & Bids
+  const requestAndBidColumns: ColumnsType<NormalizedRequestOrderRow> = [
     {
-      title: "Order Code",
-      dataIndex: "orderCode",
-      render: (code: string) => <Typography.Text strong>{code}</Typography.Text>,
+      title: "Need Number",
+      dataIndex: "needNumber",
+      key: "needNumber",
+      render: (val: string) => <Typography.Text strong>{val}</Typography.Text>,
     },
     {
-      title: "Materials",
-      dataIndex: "shipmentMaterials",
-      render: (mats: string[]) => mats.join(", "),
+      title: "Request Number",
+      dataIndex: "requestNumber",
+      key: "requestNumber",
     },
     {
-      title: "Pickup → Delivery",
-      key: "route",
-      render: (_, r) => `${r.pickup.locationName} → ${r.delivery.locationName}`,
+      title: "Vehicle Type",
+      dataIndex: "vehicleTypeName",
+      key: "vehicleType",
+    },
+    {
+      title: "Pickup",
+      dataIndex: "pickup",
+      key: "pickup",
+    },
+    {
+      title: "Drop",
+      dataIndex: "drop",
+      key: "drop",
+    },
+    {
+      title: "Created By",
+      dataIndex: "createdBy",
+      key: "createdBy",
     },
     {
       title: "Weight",
+      dataIndex: "weightLabel",
       key: "weight",
-      render: (_, r) => `${r.totalWeight} ${r.unitName}`,
+    },
+    {
+      title: "Best Bid Price",
+      dataIndex: "bestBidPrice",
+      key: "bestBidPrice",
+      render: (val: number | null) =>
+        val !== null ? <Typography.Text strong>{formatNpr(val)}</Typography.Text> : "N/A",
+    },
+    {
+      title: "Order Type",
+      dataIndex: "orderType",
+      key: "orderType",
+      render: (val: string) => <Tag color="blue">{val}</Tag>,
+    },
+    {
+      title: "No. of Bids",
+      dataIndex: "noOfBids",
+      key: "noOfBids",
+      render: (cnt: number) => renderBidsBadge(cnt),
     },
     {
       title: "Status",
       dataIndex: "status",
-      render: (s: string) => <StatusTag status={s} />,
-    },
-    {
-      title: "Actions",
-      key: "actions",
-      render: (_, r) => (
-        <Space>
-          <Button
-            size="small"
-            type="primary"
-            onClick={() => router.push(`/orders/create?orderId=${r.orderId}&action=draft`)}
-          >
-            Resume Draft
-          </Button>
-          <Button
-            size="small"
-            danger
-            onClick={() =>
-              setCancelTarget({ type: "order", id: r.orderId, label: r.orderCode })
-            }
-          >
-            Delete
-          </Button>
-        </Space>
-      ),
-    },
-  ];
-
-  const ownerLoadColumns: ColumnsType<BidRequestDto> = [
-    {
-      title: "Order Code",
-      dataIndex: "orderCode",
-      render: (c: string, r) => (
-        <div>
-          <Typography.Text strong>{c}</Typography.Text>
-          <div style={{ fontSize: 12, color: color.TEXT }}>{r.shipperName}</div>
-        </div>
-      ),
-    },
-    {
-      title: "Pickup → Delivery",
-      key: "route",
-      render: (_, r) => (
-        <div>
-          <div>{r.pickupLocation} ({r.pickupDate})</div>
-          <div style={{ fontSize: 12, color: color.TEXT }}>
-            → {r.deliveryLocation} ({r.deliveryDate})
-          </div>
-        </div>
-      ),
-    },
-    {
-      title: "Vehicle & Weight",
-      key: "veh",
-      render: (_, r) => `${r.vehicleTypeName} • ${r.weight} ${r.unitName}`,
-    },
-    {
-      title: "Offer Price",
-      dataIndex: "offerPrice",
-      render: (v: number) => <Typography.Text strong>{formatNpr(v)}</Typography.Text>,
-    },
-    {
-      title: "Status",
-      dataIndex: "status",
+      key: "status",
       render: (s: string) => <StatusTag status={s} />,
     },
     {
       title: "Action",
       key: "action",
+      fixed: "right",
+      render: (_, r) => {
+        const specId = r.vehicleSpecificationId || r.bidRequestId || r.orderId;
+        const lowerStatus = r.status.toLowerCase();
+        const isExpired = lowerStatus === "expired" || isTimestampExpired(r.expiredAt);
+        return (
+          <Space size="small" wrap>
+            {canViewDetail && (
+              <Button
+                size="small"
+                type="link"
+                onClick={() =>
+                  router.push(
+                    lowerStatus === "expired"
+                      ? `/orders/expired-request/${specId}`
+                      : `/orders/bid-requests/${specId}`
+                  )
+                }
+              >
+                View
+              </Button>
+            )}
+            {isExpired && canReprocess && (
+              <Button
+                size="small"
+                type="link"
+                loading={reprocessingId === specId}
+                onClick={() => void handleReProcess(specId)}
+              >
+                Re-Process
+              </Button>
+            )}
+            {r.orderId > 0 && (
+              <>
+                <Button
+                  size="small"
+                  type="link"
+                  onClick={() =>
+                    router.push(
+                      `/orders/history/${r.orderId}?bidRequestId=${r.bidRequestId || specId}`
+                    )
+                  }
+                >
+                  History
+                </Button>
+                <Button
+                  size="small"
+                  type="link"
+                  icon={<RedoOutlined />}
+                  onClick={() =>
+                    router.push(`/orders/create?orderId=${r.orderId}&action=repeat`)
+                  }
+                >
+                  Repeat
+                </Button>
+              </>
+            )}
+            {(lowerStatus === "new" ||
+              lowerStatus === "created" ||
+              lowerStatus === "bidding_in_progress") &&
+              r.orderId > 0 && (
+                <Button
+                  size="small"
+                  type="link"
+                  danger
+                  onClick={() =>
+                    setCancelTarget({ type: "order", id: r.orderId, label: r.needNumber })
+                  }
+                >
+                  Cancel
+                </Button>
+              )}
+          </Space>
+        );
+      },
+    },
+  ];
+
+  // Production Request Drafts columns
+  const draftColumns: ColumnsType<NormalizedRequestOrderRow> = [
+    {
+      title: "Need Number",
+      dataIndex: "needNumber",
+      key: "needNumber",
+      render: (val: string) => <Typography.Text strong>{val}</Typography.Text>,
+    },
+    {
+      title: "From",
+      dataIndex: "pickup",
+      key: "from",
+    },
+    {
+      title: "Pickup Date",
+      key: "pickupDate",
+      render: (_, r) =>
+        formatScheduleWindow(r.pickupDate, r.pickupTimeFrom, r.pickupTimeTo),
+    },
+    {
+      title: "To",
+      dataIndex: "drop",
+      key: "to",
+    },
+    {
+      title: "Created By",
+      dataIndex: "createdBy",
+      key: "createdBy",
+    },
+    {
+      title: "Delivery Date",
+      key: "deliveryDate",
+      render: (_, r) =>
+        formatScheduleWindow(r.deliveryDate, r.deliveryTimeFrom, r.deliveryTimeTo),
+    },
+    {
+      title: "Action",
+      key: "action",
+      fixed: "right",
+      render: (_, r) => (
+        <Space>
+          <Button
+            size="small"
+            type="primary"
+            onClick={() =>
+              router.push(`/orders/create?orderId=${r.orderId}&action=draft`)
+            }
+          >
+            View
+          </Button>
+          {r.orderId > 0 && (
+            <Button
+              size="small"
+              danger
+              onClick={() =>
+                setCancelTarget({ type: "order", id: r.orderId, label: r.needNumber })
+              }
+            >
+              Delete
+            </Button>
+          )}
+        </Space>
+      ),
+    },
+  ];
+
+  const ownerLoadColumns: ColumnsType<NormalizedRequestOrderRow> = [
+    {
+      title: "Need Number",
+      dataIndex: "needNumber",
+      key: "needNumber",
+      render: (val: string) => <Typography.Text strong>{val}</Typography.Text>,
+    },
+    {
+      title: "Request Number",
+      dataIndex: "requestNumber",
+      key: "requestNumber",
+    },
+    {
+      title: "Vehicle Type",
+      dataIndex: "vehicleTypeName",
+      key: "vehicleType",
+    },
+    {
+      title: "Pickup",
+      dataIndex: "pickup",
+      key: "pickup",
+    },
+    {
+      title: "Drop",
+      dataIndex: "drop",
+      key: "drop",
+    },
+    {
+      title: "Weight",
+      dataIndex: "weightLabel",
+      key: "weight",
+    },
+    {
+      title: "Best Bid Price",
+      dataIndex: "bestBidPrice",
+      key: "bestBidPrice",
+      render: (v: number | null) =>
+        v !== null ? <Typography.Text strong>{formatNpr(v)}</Typography.Text> : "N/A",
+    },
+    {
+      title: "Order Type",
+      dataIndex: "orderType",
+      key: "orderType",
+      render: (val: string) => <Tag color="blue">{val}</Tag>,
+    },
+    {
+      title: "Status",
+      dataIndex: "status",
+      key: "status",
+      render: (s: string) => <StatusTag status={s} />,
+    },
+    {
+      title: "Action",
+      key: "action",
+      fixed: "right",
       render: (_, r) => (
         <Space>
           <Button
@@ -450,14 +612,18 @@ export function OrdersDashboardView() {
             type="primary"
             onClick={() => {
               setBidModalReq(r);
-              bidForm.setFieldsValue({ bidAmount: r.offerPrice });
+              bidForm.setFieldsValue({ bidAmount: r.bestBidPrice ?? undefined });
             }}
           >
             Place Bid
           </Button>
           <Button
             size="small"
-            onClick={() => router.push(`/orders/bid-requests/${r.bidRequestId}`)}
+            onClick={() =>
+              router.push(
+                `/orders/bid-requests/${r.vehicleSpecificationId || r.bidRequestId || r.orderId}`
+              )
+            }
           >
             Details
           </Button>
@@ -478,7 +644,9 @@ export function OrdersDashboardView() {
       render: (_, r) => (
         <div>
           <div>{r.vehicleNumber}</div>
-          {r.driverName && <div style={{ fontSize: 12, color: color.TEXT }}>{r.driverName}</div>}
+          {r.driverName && (
+            <div style={{ fontSize: 12, color: color.TEXT }}>{r.driverName}</div>
+          )}
         </div>
       ),
     },
@@ -498,8 +666,8 @@ export function OrdersDashboardView() {
       render: (s: string) => <StatusTag status={s} />,
     },
     {
-      title: "Actions",
-      key: "actions",
+      title: "Action",
+      key: "action",
       render: (_, r) => (
         <Space>
           <Button
@@ -526,6 +694,24 @@ export function OrdersDashboardView() {
     },
   ];
 
+  const commonTableProps = {
+    loading,
+    page,
+    pageSize,
+    onPageChange: (p: number, s: number) => {
+      setPage(p);
+      setPageSize(s);
+    },
+    searchValue: search,
+    onSearchChange: (v: string) => {
+      setSearch(v);
+      setPage(1);
+    },
+    onOpenFilter: () => setFilterOpen(true),
+    onRefresh: loadData,
+    scrollX: 1450,
+  };
+
   return (
     <div>
       <PageHeader
@@ -540,10 +726,16 @@ export function OrdersDashboardView() {
           !ownerMode &&
           canCreate && (
             <Space wrap>
-              <Button icon={<UploadOutlined />} onClick={() => router.push("/orders/create/csv")}>
+              <Button
+                icon={<UploadOutlined />}
+                onClick={() => router.push("/orders/create/csv")}
+              >
                 Bulk CSV / Excel
               </Button>
-              <Button icon={<TableOutlined />} onClick={() => router.push("/orders/create/table")}>
+              <Button
+                icon={<TableOutlined />}
+                onClick={() => router.push("/orders/create/table")}
+              >
                 Table Entry
               </Button>
               <Button
@@ -568,53 +760,30 @@ export function OrdersDashboardView() {
           items={[
             {
               key: "available",
-              label: `Available Load Requests (${availableLoads.length})`,
+              label: `Available Load Requests (${filteredRows.length})`,
               children: (
-                <DataTable<BidRequestDto>
-                  rowKey="bidRequestId"
+                <DataTable<NormalizedRequestOrderRow>
+                  rowKey="rowKey"
                   columns={ownerLoadColumns}
-                  dataSource={availableLoads}
-                  loading={loading}
-                  page={page}
-                  pageSize={pageSize}
-                  onPageChange={(p, s) => {
-                    setPage(p);
-                    setPageSize(s);
-                  }}
-                  searchValue={search}
-                  onSearchChange={(v) => {
-                    setSearch(v);
-                    setPage(1);
-                  }}
-                  searchPlaceholder="Search by order code, route, vehicle type..."
-                  onOpenFilter={() => setFilterOpen(true)}
-                  onRefresh={loadData}
+                  dataSource={filteredRows}
+                  total={search.trim() ? filteredRows.length : total}
+                  searchPlaceholder="Search need no., request no., route, vehicle..."
+                  {...commonTableProps}
                 />
               ),
             },
             {
               key: "my_bids",
-              label: `My Submitted Bids (${ownerBids.length})`,
+              label: `My Submitted Bids (${filteredOwnerBids.length})`,
               children: (
                 <DataTable<BidItemDto>
                   rowKey="bidId"
                   columns={ownerBidColumns}
-                  dataSource={ownerBids}
-                  loading={loading}
-                  page={page}
-                  pageSize={pageSize}
-                  onPageChange={(p, s) => {
-                    setPage(p);
-                    setPageSize(s);
-                  }}
-                  searchValue={search}
-                  onSearchChange={(v) => {
-                    setSearch(v);
-                    setPage(1);
-                  }}
+                  dataSource={filteredOwnerBids}
+                  total={search.trim() ? filteredOwnerBids.length : total}
                   searchPlaceholder="Search by vehicle number or bid..."
-                  onOpenFilter={() => setFilterOpen(true)}
-                  onRefresh={loadData}
+                  {...commonTableProps}
+                  scrollX={900}
                 />
               ),
             },
@@ -625,6 +794,7 @@ export function OrdersDashboardView() {
           activeKey={shipperTab}
           onChange={(k) => {
             setShipperTab(k as ShipperTabKey);
+            setStatusFilter(undefined);
             setPage(1);
           }}
           items={[
@@ -632,25 +802,12 @@ export function OrdersDashboardView() {
               key: "active",
               label: "New Requests",
               children: (
-                <DataTable<BidRequestDto>
-                  rowKey="bidRequestId"
-                  columns={bidRequestColumns}
-                  dataSource={filteredBidRequests}
-                  loading={loading}
-                  page={page}
-                  pageSize={pageSize}
-                  onPageChange={(p, s) => {
-                    setPage(p);
-                    setPageSize(s);
-                  }}
-                  searchValue={search}
-                  onSearchChange={(v) => {
-                    setSearch(v);
-                    setPage(1);
-                  }}
-                  searchPlaceholder="Search order code, location, vehicle type..."
-                  onOpenFilter={() => setFilterOpen(true)}
-                  onRefresh={loadData}
+                <DataTable<NormalizedRequestOrderRow>
+                  rowKey="rowKey"
+                  columns={requestAndBidColumns}
+                  dataSource={filteredRows}
+                  total={search.trim() ? filteredRows.length : total}
+                  searchPlaceholder="Search need no., request no., pickup, drop..."
                   toolbarExtra={
                     <Button
                       icon={<FileAddOutlined />}
@@ -659,6 +816,7 @@ export function OrdersDashboardView() {
                       All Bid Requests
                     </Button>
                   }
+                  {...commonTableProps}
                 />
               ),
             },
@@ -666,24 +824,13 @@ export function OrdersDashboardView() {
               key: "accepted",
               label: "Accepted Requests",
               children: (
-                <DataTable<BidRequestDto>
-                  rowKey="bidRequestId"
-                  columns={bidRequestColumns}
-                  dataSource={filteredBidRequests}
-                  loading={loading}
-                  page={page}
-                  pageSize={pageSize}
-                  onPageChange={(p, s) => {
-                    setPage(p);
-                    setPageSize(s);
-                  }}
-                  searchValue={search}
-                  onSearchChange={(v) => {
-                    setSearch(v);
-                    setPage(1);
-                  }}
-                  onOpenFilter={() => setFilterOpen(true)}
-                  onRefresh={loadData}
+                <DataTable<NormalizedRequestOrderRow>
+                  rowKey="rowKey"
+                  columns={requestAndBidColumns}
+                  dataSource={filteredRows}
+                  total={search.trim() ? filteredRows.length : total}
+                  searchPlaceholder="Search need no., request no., pickup, drop..."
+                  {...commonTableProps}
                 />
               ),
             },
@@ -691,23 +838,14 @@ export function OrdersDashboardView() {
               key: "drafts",
               label: "Request Drafts",
               children: (
-                <DataTable<OrderDto>
-                  rowKey="orderId"
+                <DataTable<NormalizedRequestOrderRow>
+                  rowKey="rowKey"
                   columns={draftColumns}
-                  dataSource={filteredDraftOrders}
-                  loading={loading}
-                  page={page}
-                  pageSize={pageSize}
-                  onPageChange={(p, s) => {
-                    setPage(p);
-                    setPageSize(s);
-                  }}
-                  searchValue={search}
-                  onSearchChange={(v) => {
-                    setSearch(v);
-                    setPage(1);
-                  }}
-                  onRefresh={loadData}
+                  dataSource={filteredDrafts}
+                  total={search.trim() ? filteredDrafts.length : total}
+                  searchPlaceholder="Search need no., pickup, drop, created by..."
+                  {...commonTableProps}
+                  scrollX={1100}
                 />
               ),
             },
@@ -715,23 +853,13 @@ export function OrdersDashboardView() {
               key: "expired",
               label: "Expired Requests",
               children: (
-                <DataTable<BidRequestDto>
-                  rowKey="bidRequestId"
-                  columns={bidRequestColumns}
-                  dataSource={filteredBidRequests}
-                  loading={loading}
-                  page={page}
-                  pageSize={pageSize}
-                  onPageChange={(p, s) => {
-                    setPage(p);
-                    setPageSize(s);
-                  }}
-                  searchValue={search}
-                  onSearchChange={(v) => {
-                    setSearch(v);
-                    setPage(1);
-                  }}
-                  onRefresh={loadData}
+                <DataTable<NormalizedRequestOrderRow>
+                  rowKey="rowKey"
+                  columns={requestAndBidColumns}
+                  dataSource={filteredRows}
+                  total={search.trim() ? filteredRows.length : total}
+                  searchPlaceholder="Search need no., request no., pickup, drop..."
+                  {...commonTableProps}
                 />
               ),
             },
@@ -761,12 +889,14 @@ export function OrdersDashboardView() {
               value={statusFilter}
               onChange={(val) => setStatusFilter(val)}
               options={[
-                { value: "NEW", label: "New / Open" },
-                { value: "PENDING", label: "Pending" },
-                { value: "ACCEPTED", label: "Accepted" },
-                { value: "PAID", label: "Paid" },
-                { value: "EXPIRED", label: "Expired" },
-                { value: "CANCELLED", label: "Cancelled" },
+                { value: "created", label: "Created" },
+                { value: "bidding_in_progress", label: "Bidding In Progress" },
+                { value: "canceled_by_vehicle_owner", label: "Canceled By Vehicle Owner" },
+                { value: "bidding_accepted", label: "Bidding Accepted" },
+                { value: "payment_accepted", label: "Payment Accepted" },
+                { value: "order_in_progress", label: "Order In Progress" },
+                { value: "expired", label: "Expired" },
+                { value: "canceled_by_shipper", label: "Canceled By Shipper" },
               ]}
             />
           </Form.Item>
@@ -786,21 +916,23 @@ export function OrdersDashboardView() {
 
       <Modal
         open={Boolean(bidModalReq)}
-        title={`Place Bid — ${bidModalReq?.orderCode ?? ""}`}
+        title={`Place Bid — ${bidModalReq?.needNumber ?? ""}`}
         onCancel={() => setBidModalReq(null)}
         onOk={() => bidForm.submit()}
         okText="Submit Bid"
         confirmLoading={bidSubmitting}
-        forceRender
       >
         {bidModalReq && (
           <div style={{ marginBottom: 12, fontSize: 13, color: color.TEXT }}>
             <div>
-              <strong>Route:</strong> {bidModalReq.pickupLocation} → {bidModalReq.deliveryLocation}
+              <strong>Route:</strong> {bidModalReq.pickup} → {bidModalReq.drop}
             </div>
             <div>
-              <strong>Shipper Offer:</strong> {formatNpr(bidModalReq.offerPrice)} (
-              {bidModalReq.weight} {bidModalReq.unitName})
+              <strong>Shipper Offer:</strong>{" "}
+              {bidModalReq.bestBidPrice !== null
+                ? formatNpr(bidModalReq.bestBidPrice)
+                : "N/A"}{" "}
+              ({bidModalReq.weightLabel})
             </div>
           </div>
         )}

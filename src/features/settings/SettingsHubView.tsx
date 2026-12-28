@@ -35,6 +35,10 @@ import {
 import type { SubscriptionPlanDto } from "@/core/contracts/domain";
 import { useAppStore } from "@/core/store/useAppStore";
 import {
+  normalizePaymentPartner,
+  normalizeSubscriptionPlan,
+} from "@/features/billing-refunds/billingNormalizers";
+import {
   DEFAULT_PAYMENT_PARTNERS,
   type PaymentPartnerConfig,
 } from "@/features/billing-refunds/PaymentCommissionDetailView";
@@ -92,15 +96,26 @@ export function SettingsHubView() {
 
   useEffect(() => {
     const loadSettingsData = async () => {
-      const [ruleRes, planRes] = await Promise.all([
+      const [ruleRes, planRes, partnerRes] = await Promise.all([
         bffProxy<Record<string, unknown>>("rule/active"),
-        bffProxy<SubscriptionPlanDto[]>("subscription/subscription-plans"),
+        bffProxy<unknown>("subscription/subscription-plans"),
+        bffProxy<unknown>("payment/payment-partners"),
       ]);
       if (ruleRes.success && ruleRes.data) {
         setRules(ruleRes.data);
       }
       if (planRes.success && planRes.data) {
-        setPlans(unwrapList<SubscriptionPlanDto>(planRes.data, ["plans"]));
+        setPlans(
+          unwrapList<unknown>(planRes.data, ["plans", "items", "data"]).map(
+            normalizeSubscriptionPlan
+          )
+        );
+      }
+      if (partnerRes.success && partnerRes.data) {
+        const list = unwrapList<unknown>(partnerRes.data, ["items", "partners", "data"]).map(
+          normalizePaymentPartner
+        );
+        if (list.length > 0) setPartners(list);
       }
     };
     void loadSettingsData();
@@ -140,7 +155,7 @@ export function SettingsHubView() {
     setSavingPassword(true);
     try {
       const res = await bffProxy("auth/password", {
-        method: "POST",
+        method: "PUT",
         body: {
           oldPassword: vals.currentPassword,
           password: vals.newPassword,

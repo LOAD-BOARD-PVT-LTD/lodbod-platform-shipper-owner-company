@@ -341,7 +341,6 @@ export function PromotionsListView() {
         onOk={() => alertForm.submit()}
         confirmLoading={saving}
         okText="Send Alert"
-        forceRender
       >
         <Form
           form={alertForm}

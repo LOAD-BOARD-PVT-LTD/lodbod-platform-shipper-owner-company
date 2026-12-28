@@ -4,7 +4,9 @@ import React, { useEffect, useState } from "react";
 import { Button, Card, Col, Form, Input, InputNumber, Row, Select, Space, Spin, Switch } from "antd";
 import { useRouter } from "next/navigation";
 import PageHeader from "@/features/shared/components/PageHeader";
+import { unwrapList } from "@/features/users-roles/utils";
 import { bffProxy } from "@/features/shared/utils/bffClient";
+import { normalizePaymentPartner } from "./billingNormalizers";
 import {
   DEFAULT_PAYMENT_PARTNERS,
   type PaymentPartnerConfig,
@@ -21,8 +23,10 @@ export function PaymentCommissionEditView({ partnerId }: { partnerId: string }) 
     const load = async () => {
       setLoading(true);
       try {
-        const res = await bffProxy<PaymentPartnerConfig[]>("payment/payment-partners");
-        const list = Array.isArray(res.data) ? res.data : [];
+        const res = await bffProxy<unknown>("payment/payment-partners");
+        const list = unwrapList<unknown>(res.data, ["items", "partners", "data"]).map(
+          normalizePaymentPartner
+        );
         const matched = list.find(
           (p) => String(p.paymentPartnerId) === String(partnerId)
         );

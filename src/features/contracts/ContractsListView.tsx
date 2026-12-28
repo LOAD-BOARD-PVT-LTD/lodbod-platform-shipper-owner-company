@@ -18,6 +18,7 @@ import ConfirmModal from "@/features/shared/components/ConfirmModal";
 import DataTable from "@/features/shared/components/DataTable";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
+import { unwrapList } from "@/features/users-roles/utils";
 import { bffProxy } from "@/features/shared/utils/bffClient";
 import { appMessage as message } from "@/core/theme/feedback";
 
@@ -33,10 +34,12 @@ export function ContractsListView() {
   const [terminating, setTerminating] = useState(false);
 
   const fetchContracts = useCallback(async () => {
-    const res = await bffProxy<ContractDto[]>("order/contract", {
+    const res = await bffProxy<unknown>("order/contract", {
       query: { page: 1, limit: 100 },
     });
-    return res.success && Array.isArray(res.data) ? res.data : [];
+    return res.success
+      ? unwrapList<ContractDto>(res.data, ["items", "contracts", "data"])
+      : [];
   }, []);
 
   const loadContracts = useCallback(async () => {

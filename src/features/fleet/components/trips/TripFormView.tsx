@@ -24,7 +24,10 @@ import FileUploadField from "@/features/shared/components/FileUploadField";
 import MapCanvas from "@/features/shared/components/MapCanvas";
 import NepaliDateInput from "@/features/shared/components/NepaliDateInput";
 import PageHeader from "@/features/shared/components/PageHeader";
+import { normalizeDriver } from "@/features/users-roles/normalizers";
+import { unwrapList } from "@/features/users-roles/utils";
 import { fleetApi } from "../../api/fleetApi";
+import { normalizeTrip, normalizeVehicle } from "../../api/fleetNormalizers";
 import { appMessage as message } from "@/core/theme/feedback";
 
 export function TripFormView({ tripId }: { tripId?: string }) {
@@ -60,11 +63,23 @@ export function TripFormView({ tripId }: { tripId?: string }) {
         ]);
         if (!active) return;
 
-        if (vehRes.success && Array.isArray(vehRes.data)) setVehicles(vehRes.data);
-        if (drvRes.success && Array.isArray(drvRes.data)) setDrivers(drvRes.data);
+        if (vehRes.success && vehRes.data) {
+          setVehicles(
+            unwrapList<unknown>(vehRes.data, ["items", "vehicles", "data"]).map(
+              normalizeVehicle
+            )
+          );
+        }
+        if (drvRes.success && drvRes.data) {
+          setDrivers(
+            unwrapList<unknown>(drvRes.data, ["drivers", "data", "items"]).map(
+              normalizeDriver
+            )
+          );
+        }
 
         if (tripRes && tripRes.success && tripRes.data) {
-          const t = tripRes.data as TripDto;
+          const t = normalizeTrip(tripRes.data);
           form.setFieldsValue({
             vehicleId: t.vehicleId,
             driverId: t.driverId,

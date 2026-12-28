@@ -12,23 +12,26 @@ import { Button,
 import type { ColumnsType } from "antd/es/table";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import type { VehicleShiftRequestDto } from "@/core/contracts/domain";
 import { color } from "@/core/theme/tokens";
 import ConfirmModal from "@/features/shared/components/ConfirmModal";
 import DataTable from "@/features/shared/components/DataTable";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
+import { unwrapList } from "@/features/users-roles/utils";
 import { fleetApi } from "../../api/fleetApi";
-import { formatDualDate } from "../../utils/plateNumber";
+import {
+  normalizeShiftRequest,
+  type NormalizedShiftRequest,
+} from "../../api/fleetNormalizers";
 import { appMessage as message } from "@/core/theme/feedback";
 
 export function VehicleShiftRequestListView() {
   const router = useRouter();
-  const [requests, setRequests] = useState<VehicleShiftRequestDto[]>([]);
+  const [requests, setRequests] = useState<NormalizedShiftRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [actionTarget, setActionTarget] = useState<{
-    req: VehicleShiftRequestDto;
+    req: NormalizedShiftRequest;
     status: "APPROVED" | "REJECTED";
   } | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -37,8 +40,12 @@ export function VehicleShiftRequestListView() {
     setLoading(true);
     try {
       const res = await fleetApi.listShiftRequests({ page: 1, limit: 100 });
-      if (res.success && Array.isArray(res.data)) {
-        setRequests(res.data);
+      if (res.success && res.data) {
+        setRequests(
+          unwrapList<unknown>(res.data, ["items", "shiftRequests", "data"]).map(
+            normalizeShiftRequest
+          )
+        );
       }
     } finally {
       setLoading(false);
@@ -50,8 +57,12 @@ export function VehicleShiftRequestListView() {
     (async () => {
       try {
         const res = await fleetApi.listShiftRequests({ page: 1, limit: 100 });
-        if (active && res.success && Array.isArray(res.data)) {
-          setRequests(res.data);
+        if (active && res.success && res.data) {
+          setRequests(
+            unwrapList<unknown>(res.data, ["items", "shiftRequests", "data"]).map(
+              normalizeShiftRequest
+            )
+          );
         }
       } finally {
         if (active) setLoading(false);
@@ -98,32 +109,26 @@ export function VehicleShiftRequestListView() {
     }
   };
 
-  const columns: ColumnsType<VehicleShiftRequestDto> = [
+  const columns: ColumnsType<NormalizedShiftRequest> = [
     {
-      title: "Trip Code",
-      dataIndex: "tripCode",
-      key: "tripCode",
-      render: (val: string, r) => (
+      title: "Vehicle Owner",
+      key: "vehicleOwnerName",
+      render: (_, r) => (
         <Link href={`/trip/details/${r.tripId}`} style={{ fontWeight: 700 }}>
-          {val}
+          {r.vehicleOwnerName || r.requestedBy || r.tripCode}
         </Link>
       ),
     },
     {
-      title: "Current Vehicle",
+      title: "Current Vehicle No.",
       dataIndex: "currentVehicleNumber",
       key: "currentVehicleNumber",
     },
     {
-      title: "Requested Vehicle",
+      title: "Requested Vehicle No.",
       dataIndex: "requestedVehicleNumber",
       key: "requestedVehicleNumber",
       render: (val: string) => <Typography.Text strong>{val}</Typography.Text>,
-    },
-    {
-      title: "Requested By",
-      dataIndex: "requestedBy",
-      key: "requestedBy",
     },
     {
       title: "Reason",
@@ -138,13 +143,7 @@ export function VehicleShiftRequestListView() {
       render: (val: string) => <StatusTag status={val} />,
     },
     {
-      title: "Requested At",
-      dataIndex: "createdAt",
-      key: "createdAt",
-      render: (val: string) => formatDualDate(val),
-    },
-    {
-      title: "Actions",
+      title: "Action",
       key: "actions",
       width: 220,
       render: (_, r) => (
@@ -195,7 +194,7 @@ export function VehicleShiftRequestListView() {
         breadcrumbs={[{ title: "Dashboard", href: "/" }, { title: "Vehicle Shift Requests" }]}
       />
 
-      <DataTable<VehicleShiftRequestDto>
+      <DataTable<NormalizedShiftRequest>
         rowKey="shiftRequestId"
         columns={columns}
         dataSource={filtered}

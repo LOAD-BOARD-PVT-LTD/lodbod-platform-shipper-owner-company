@@ -18,6 +18,8 @@ import ConfirmModal from "@/features/shared/components/ConfirmModal";
 import DataTable from "@/features/shared/components/DataTable";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
+import { normalizeVehicleOwner } from "@/features/users-roles/normalizers";
+import { unwrapList } from "@/features/users-roles/utils";
 import { bffProxy } from "@/features/shared/utils/bffClient";
 import { fleetApi } from "../../api/fleetApi";
 import { formatDualDate } from "../../utils/plateNumber";
@@ -35,8 +37,12 @@ export function TqmsVehicleOwnerListView() {
     setLoading(true);
     try {
       const res = await fleetApi.listVehicleOwners({ page: 1, limit: 100 });
-      if (res.success && Array.isArray(res.data)) {
-        setOwners(res.data);
+      if (res.success && res.data) {
+        setOwners(
+          unwrapList<unknown>(res.data, ["vehicleOwners", "data", "items"]).map(
+            normalizeVehicleOwner
+          )
+        );
       }
     } finally {
       setLoading(false);
@@ -48,8 +54,12 @@ export function TqmsVehicleOwnerListView() {
     (async () => {
       try {
         const res = await fleetApi.listVehicleOwners({ page: 1, limit: 100 });
-        if (active && res.success && Array.isArray(res.data)) {
-          setOwners(res.data);
+        if (active && res.success && res.data) {
+          setOwners(
+            unwrapList<unknown>(res.data, ["vehicleOwners", "data", "items"]).map(
+              normalizeVehicleOwner
+            )
+          );
         }
       } finally {
         if (active) setLoading(false);

@@ -29,7 +29,9 @@ import { color } from "@/core/theme/tokens";
 import MapCanvas, { type MapMarkerItem } from "@/features/shared/components/MapCanvas";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
+import { unwrapList } from "@/features/users-roles/utils";
 import { fleetApi } from "../../api/fleetApi";
+import { normalizeTrip, normalizeVehicle } from "../../api/fleetNormalizers";
 import { formatDualDate } from "../../utils/plateNumber";
 import { appMessage as message } from "@/core/theme/feedback";
 
@@ -89,14 +91,15 @@ export function TripDetailsView({
       fleetApi.getTripCoords(trip.tripId),
     ]);
     if (tRes.success && tRes.data) {
+      const normalized = normalizeTrip(tRes.data);
       setTrip({
-        ...tRes.data,
-        pickupLabel: tRes.data.pickupLabel || trip.pickupLabel,
-        deliveryLabel: tRes.data.deliveryLabel || trip.deliveryLabel,
+        ...normalized,
+        pickupLabel: normalized.pickupLabel || trip.pickupLabel,
+        deliveryLabel: normalized.deliveryLabel || trip.deliveryLabel,
       });
     }
-    if (cRes.success && Array.isArray(cRes.data)) {
-      setRouteCoords(cRes.data);
+    if (cRes.success && cRes.data) {
+      setRouteCoords(unwrapList<GeoCoordinate>(cRes.data, ["items", "coords", "data"]));
     }
   };
 
@@ -392,8 +395,12 @@ function TripShiftDrawer({
     let active = true;
     const loadVehicles = async () => {
       const res = await fleetApi.listVehicles({ page: 1, limit: 100 });
-      if (active && res.success && Array.isArray(res.data)) {
-        setFleetVehicles(res.data);
+      if (active && res.success && res.data) {
+        setFleetVehicles(
+          unwrapList<unknown>(res.data, ["items", "vehicles", "data"]).map(
+            normalizeVehicle
+          )
+        );
       }
     };
     void loadVehicles();
@@ -443,7 +450,6 @@ function TripShiftDrawer({
   return (
     <Drawer
       open={open}
-      forceRender
       title={`Vehicle Change / Shift Request — ${trip.tripCode}`}
       width={460}
       onClose={onClose}

@@ -19,7 +19,9 @@ import DataTable from "@/features/shared/components/DataTable";
 import FilterDrawer from "@/features/shared/components/FilterDrawer";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
+import { unwrapList } from "@/features/users-roles/utils";
 import { fleetApi } from "../../api/fleetApi";
+import { normalizeVehicle } from "../../api/fleetNormalizers";
 import { formatDualDate } from "../../utils/plateNumber";
 import ReviewActionModal, { type ReviewActionKind } from "./ReviewActionModal";
 import { appMessage as message } from "@/core/theme/feedback";
@@ -145,8 +147,12 @@ export function VehicleApprovalListView({ mode }: { mode: ApprovalQueueMode }) {
           ? await fleetApi.listRejectedVehicles({ page: 1, limit: 100 })
           : await fleetApi.listVehicles({ page: 1, limit: 100 });
 
-      if (res.success && Array.isArray(res.data)) {
-        setVehicles(res.data);
+      if (res.success && res.data) {
+        setVehicles(
+          unwrapList<unknown>(res.data, ["items", "vehicles", "data"]).map(
+            normalizeVehicle
+          )
+        );
       } else {
         setVehicles([]);
       }
@@ -167,8 +173,12 @@ export function VehicleApprovalListView({ mode }: { mode: ApprovalQueueMode }) {
             : await fleetApi.listVehicles({ page: 1, limit: 100 });
 
         if (!active) return;
-        if (res.success && Array.isArray(res.data)) {
-          setVehicles(res.data);
+        if (res.success && res.data) {
+          setVehicles(
+            unwrapList<unknown>(res.data, ["items", "vehicles", "data"]).map(
+              normalizeVehicle
+            )
+          );
         } else {
           setVehicles([]);
         }

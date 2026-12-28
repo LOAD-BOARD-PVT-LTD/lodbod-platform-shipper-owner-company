@@ -41,6 +41,8 @@ import MapCanvas from "@/features/shared/components/MapCanvas";
 import NepaliDateInput from "@/features/shared/components/NepaliDateInput";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
+import { normalizeRequestOrderList } from "./orderUtils";
+import { unwrapList } from "@/features/users-roles/utils";
 import { bffProxy } from "@/features/shared/utils/bffClient";
 import { PAYMENT_PARTNERS, formatNpr } from "./constants";
 import { appMessage as message } from "@/core/theme/feedback";
@@ -78,28 +80,50 @@ export function BidComparisonView({ requestId }: { requestId: string }) {
   const fetchData = useCallback(async () => {
     const [reqRes, bidsRes, dcRes] = await Promise.all([
       bffProxy<BidRequestDto>(`order/bid-request/${requestId}`),
-      bffProxy<BidItemDto[]>("order/bids", { query: { page: 1, limit: 100 } }),
-      bffProxy<DigitalContractDto[] | DigitalContractDto>("order/digital-contract"),
+      bffProxy<unknown>("order/bids", { query: { page: 1, limit: 100 } }),
+      bffProxy<unknown>("order/digital-contract"),
     ]);
 
     let activeReq: BidRequestDto | null = null;
     if (reqRes.success && reqRes.data) {
       activeReq = reqRes.data;
     } else {
-      const listRes = await bffProxy<BidRequestDto[]>("order/bid-request", {
+      const listRes = await bffProxy<unknown>("order/requestandorder", {
         query: { page: 1, limit: 100 },
       });
-      if (listRes.success && Array.isArray(listRes.data)) {
+      if (listRes.success && listRes.data) {
         const num = Number(requestId);
-        activeReq =
-          listRes.data.find(
+        const rows = normalizeRequestOrderList(listRes.data);
+        const matched =
+          rows.find(
             (r) =>
               r.bidRequestId === num ||
               r.orderId === num ||
               r.vehicleSpecificationId === num
           ) ??
-          listRes.data[0] ??
+          rows[0] ??
           null;
+        if (matched) {
+          activeReq = {
+            bidRequestId: matched.bidRequestId,
+            orderId: matched.orderId,
+            orderCode: matched.orderNumber !== "N/A" ? matched.orderNumber : matched.needNumber,
+            vehicleSpecificationId: matched.vehicleSpecificationId,
+            vehicleTypeName: matched.vehicleTypeName,
+            shipperName: matched.createdBy,
+            pickupLocation: matched.pickup,
+            deliveryLocation: matched.drop,
+            pickupDate: matched.pickupDate ?? "",
+            deliveryDate: matched.deliveryDate ?? "",
+            weight: matched.weightValue,
+            unitName: "Ton",
+            offerPrice: matched.bestBidPrice ?? 0,
+            bidCount: matched.noOfBids,
+            status: matched.status as BidRequestDto["status"],
+            expiresAt: matched.expiredAt ?? new Date().toISOString(),
+            createdAt: matched.expiredAt ?? new Date().toISOString(),
+          };
+        }
       }
     }
 
@@ -110,23 +134,24 @@ export function BidComparisonView({ requestId }: { requestId: string }) {
     }
 
     const num = Number(requestId);
-    const fetchedBids =
-      bidsRes.success && Array.isArray(bidsRes.data)
-        ? (() => {
-            const matching = bidsRes.data.filter(
-              (b) =>
-                b.bidRequestId === (activeReq?.bidRequestId ?? num) ||
-                b.orderId === activeReq?.orderId
-            );
-            return matching.length > 0 ? matching : bidsRes.data;
-          })()
-        : [];
+    const allBids = bidsRes.success
+      ? unwrapList<BidItemDto>(bidsRes.data, ["items", "bids", "data"])
+      : [];
+    const matching = allBids.filter(
+      (b) =>
+        b.bidRequestId === (activeReq?.bidRequestId ?? num) ||
+        b.orderId === activeReq?.orderId
+    );
+    const fetchedBids = matching.length > 0 ? matching : allBids;
 
+    const dcList = dcRes.success
+      ? unwrapList<DigitalContractDto>(dcRes.data, ["items", "data"])
+      : [];
     const fetchedDc =
-      dcRes.success && dcRes.data
-        ? Array.isArray(dcRes.data)
-          ? dcRes.data[0] ?? null
-          : dcRes.data
+      dcList.length > 0
+        ? dcList[0]
+        : dcRes.success && dcRes.data && !Array.isArray(dcRes.data) && typeof dcRes.data === "object" && "digitalContractId" in dcRes.data
+        ? (dcRes.data as DigitalContractDto)
         : null;
 
     return { activeReq, fetchedOrder, fetchedBids, fetchedDc };

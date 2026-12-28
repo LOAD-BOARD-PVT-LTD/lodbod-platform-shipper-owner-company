@@ -29,7 +29,14 @@ import { color } from "@/core/theme/tokens";
 import FileUploadField from "@/features/shared/components/FileUploadField";
 import NepaliDateInput from "@/features/shared/components/NepaliDateInput";
 import PageHeader from "@/features/shared/components/PageHeader";
+import { normalizeVehicleOwner } from "@/features/users-roles/normalizers";
+import { unwrapList } from "@/features/users-roles/utils";
 import { fleetApi } from "../../api/fleetApi";
+import {
+  normalizeVehicle,
+  normalizeVehicleCategory,
+  normalizeVehicleType,
+} from "../../api/fleetNormalizers";
 import {
   EMBOSSED_STATES,
   formatPlateParts,
@@ -84,13 +91,33 @@ export function VehicleFormView({ vehicleId }: { vehicleId?: string }) {
         ]);
         if (!active) return;
 
-        if (catRes.success && Array.isArray(catRes.data)) setCategories(catRes.data);
-        if (typeRes.success && Array.isArray(typeRes.data)) setVehicleTypes(typeRes.data);
-        if (colorRes.success && Array.isArray(colorRes.data)) setPlateColors(colorRes.data);
-        if (ownRes.success && Array.isArray(ownRes.data)) setOwners(ownRes.data);
+        if (catRes.success && catRes.data) {
+          setCategories(
+            unwrapList<unknown>(catRes.data, ["items", "categories", "data"]).map(
+              normalizeVehicleCategory
+            )
+          );
+        }
+        if (typeRes.success && typeRes.data) {
+          setVehicleTypes(
+            unwrapList<unknown>(typeRes.data, ["items", "vehicleTypes", "data"]).map(
+              normalizeVehicleType
+            )
+          );
+        }
+        if (colorRes.success && colorRes.data) {
+          setPlateColors(unwrapList<PlateColorOption>(colorRes.data, ["items", "plateColors", "data"]));
+        }
+        if (ownRes.success && ownRes.data) {
+          setOwners(
+            unwrapList<unknown>(ownRes.data, ["vehicleOwners", "data", "items"]).map(
+              normalizeVehicleOwner
+            )
+          );
+        }
 
         if (vehRes && vehRes.success && vehRes.data) {
-          const v = vehRes.data as VehicleDto;
+          const v = normalizeVehicle(vehRes.data);
           setSelectedCategoryId(v.vehicleCategoryId);
           setPlateType(v.plateType || "PROVINCIAL");
           form.setFieldsValue({

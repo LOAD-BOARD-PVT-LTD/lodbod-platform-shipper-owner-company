@@ -16,6 +16,7 @@ import {
 import { useRouter } from "next/navigation";
 import type { DigitalContractDto } from "@/core/contracts/domain";
 import PageHeader from "@/features/shared/components/PageHeader";
+import { unwrapList } from "@/features/users-roles/utils";
 import { bffProxy } from "@/features/shared/utils/bffClient";
 import RichTextEditor from "./RichTextEditor";
 import { appMessage as message } from "@/core/theme/feedback";
@@ -47,7 +48,12 @@ export function DigitalContractFormView() {
       .then((res) => {
         if (!active) return;
         if (res.success && res.data) {
-          const first = Array.isArray(res.data) ? res.data[0] : res.data;
+          const list = unwrapList<DigitalContractDto>(res.data, ["items", "data"]);
+          const first =
+            list[0] ??
+            (!Array.isArray(res.data) && typeof res.data === "object" && "digitalContractId" in res.data
+              ? (res.data as DigitalContractDto)
+              : null);
           if (first) {
             setExistingId(first.digitalContractId);
             setTemplate(first.template);

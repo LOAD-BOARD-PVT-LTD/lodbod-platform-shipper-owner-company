@@ -23,8 +23,10 @@ import DataTable from "@/features/shared/components/DataTable";
 import FilterDrawer from "@/features/shared/components/FilterDrawer";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
+import { extractListTotal } from "@/features/orders/orderUtils";
 import { bffProxy } from "@/features/shared/utils/bffClient";
 import AccessRestrictedCard from "./AccessRestrictedCard";
+import { normalizePlatformUser } from "./normalizers";
 import { unwrapList } from "./utils";
 import { appMessage as message } from "@/core/theme/feedback";
 
@@ -53,7 +55,7 @@ export function UsersListView() {
   const fetchUsers = useCallback(async () => {
     if (!canList) return;
     try {
-      const res = await bffProxy<UserEntity[] | { users?: UserEntity[]; count?: number }>("users/platform-admins", {
+      const res = await bffProxy<unknown>("users/platform-admins", {
         query: {
           page,
           limit: pageSize,
@@ -63,9 +65,11 @@ export function UsersListView() {
         },
       });
       if (res.success && res.data) {
-        const list = unwrapList<UserEntity>(res.data, ["users"]);
+        const list = unwrapList<unknown>(res.data, ["users", "data", "items"]).map(
+          normalizePlatformUser
+        );
         setRows(list);
-        setTotal(res.meta?.total ?? list.length);
+        setTotal(res.meta?.total ?? extractListTotal(res.data, list.length));
       } else {
         message.error(res.error?.message ?? "Failed to load users.");
       }
@@ -255,7 +259,10 @@ export function UsersListView() {
           setPage(1);
         }}
         onOpenFilter={() => setFilterOpen(true)}
-        onRefresh={() => void fetchUsers()}
+        onRefresh={() => {
+          setLoading(true);
+          void fetchUsers();
+        }}
       />
 
       <FilterDrawer

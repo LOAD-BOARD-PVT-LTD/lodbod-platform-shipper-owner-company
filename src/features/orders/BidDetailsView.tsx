@@ -27,6 +27,7 @@ import ConfirmModal from "@/features/shared/components/ConfirmModal";
 import EmptyState from "@/features/shared/components/EmptyState";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
+import { unwrapList } from "@/features/users-roles/utils";
 import { bffProxy } from "@/features/shared/utils/bffClient";
 import { formatNpr } from "./constants";
 import { appMessage as message } from "@/core/theme/feedback";
@@ -43,16 +44,17 @@ export function BidDetailsView({ bidId }: { bidId: string }) {
 
   const fetchDetail = useCallback(async () => {
     const [bidsRes, dcRes] = await Promise.all([
-      bffProxy<BidItemDto[]>("order/bids", { query: { page: 1, limit: 100 } }),
-      bffProxy<DigitalContractDto[] | DigitalContractDto>("order/digital-contract"),
+      bffProxy<unknown>("order/bids", { query: { page: 1, limit: 100 } }),
+      bffProxy<unknown>("order/digital-contract"),
     ]);
     const numId = Number(bidId);
+    const allBids = bidsRes.success
+      ? unwrapList<BidItemDto>(bidsRes.data, ["items", "bids", "data"])
+      : [];
     const found =
-      bidsRes.success && Array.isArray(bidsRes.data)
-        ? bidsRes.data.find((b) => b.bidId === numId || b.bidRequestId === numId) ??
-          bidsRes.data[0] ??
-          null
-        : null;
+      allBids.find((b) => b.bidId === numId || b.bidRequestId === numId) ??
+      allBids[0] ??
+      null;
 
     let fetchedOrder: OrderDto | null = null;
     if (found?.orderId) {
@@ -60,11 +62,14 @@ export function BidDetailsView({ bidId }: { bidId: string }) {
       if (ordRes.success && ordRes.data) fetchedOrder = ordRes.data;
     }
 
+    const dcList = dcRes.success
+      ? unwrapList<DigitalContractDto>(dcRes.data, ["items", "data"])
+      : [];
     const dc =
-      dcRes.success && dcRes.data
-        ? Array.isArray(dcRes.data)
-          ? dcRes.data[0] ?? null
-          : dcRes.data
+      dcList.length > 0
+        ? dcList[0]
+        : dcRes.success && dcRes.data && !Array.isArray(dcRes.data) && typeof dcRes.data === "object" && "digitalContractId" in dcRes.data
+        ? (dcRes.data as DigitalContractDto)
         : null;
 
     return { found, fetchedOrder, dc };

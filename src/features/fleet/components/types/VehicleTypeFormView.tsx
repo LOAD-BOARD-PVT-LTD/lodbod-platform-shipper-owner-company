@@ -6,7 +6,9 @@ import { useRouter } from "next/navigation";
 import type { UnitOption, VehicleCategory } from "@/core/contracts/domain";
 import { color } from "@/core/theme/tokens";
 import PageHeader from "@/features/shared/components/PageHeader";
+import { unwrapList } from "@/features/users-roles/utils";
 import { fleetApi } from "../../api/fleetApi";
+import { normalizeVehicleCategory, normalizeVehicleType } from "../../api/fleetNormalizers";
 import { appMessage as message } from "@/core/theme/feedback";
 
 export function VehicleTypeFormView({ typeId }: { typeId?: string }) {
@@ -28,11 +30,19 @@ export function VehicleTypeFormView({ typeId }: { typeId?: string }) {
           typeId ? fleetApi.getVehicleType(typeId) : Promise.resolve(null),
         ]);
         if (!active) return;
-        if (catRes.success && Array.isArray(catRes.data)) setCategories(catRes.data);
-        if (unitRes.success && Array.isArray(unitRes.data)) setUnits(unitRes.data);
+        if (catRes.success && catRes.data) {
+          setCategories(
+            unwrapList<unknown>(catRes.data, ["items", "categories", "data"]).map(
+              normalizeVehicleCategory
+            )
+          );
+        }
+        if (unitRes.success && unitRes.data) {
+          setUnits(unwrapList<UnitOption>(unitRes.data, ["items", "units", "data"]));
+        }
 
         if (typeRes && typeRes.success && typeRes.data) {
-          form.setFieldsValue(typeRes.data);
+          form.setFieldsValue(normalizeVehicleType(typeRes.data));
         } else {
           form.setFieldsValue({ status: "ACTIVE", unitName: "Ton" });
         }

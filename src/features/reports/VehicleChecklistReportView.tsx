@@ -4,7 +4,10 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { CheckCircleOutlined, CloseCircleOutlined } from "@ant-design/icons";
 import { Badge, Popover, Space, Tag } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import type { VehicleDto, VehicleLocationPoint } from "@/core/contracts/domain";
+import {
+  normalizeVehicle,
+  normalizeVehicleLocation,
+} from "@/features/fleet/api/fleetNormalizers";
 import { bffProxy } from "@/features/shared/utils/bffClient";
 import { unwrapList } from "@/features/users-roles/utils";
 import ReportTableShell, { type ReportFilterState } from "./ReportTableShell";
@@ -37,11 +40,15 @@ export function VehicleChecklistReportView() {
   const fetchChecklist = useCallback(async () => {
     try {
       const [vehRes, locRes] = await Promise.all([
-        bffProxy<VehicleDto[]>("vehicle"),
-        bffProxy<VehicleLocationPoint[]>("vehicle/vehicle-locations"),
+        bffProxy<unknown>("vehicle"),
+        bffProxy<unknown>("vehicle/vehicle-locations"),
       ]);
-      const vehs = unwrapList<VehicleDto>(vehRes.data, ["vehicles"]);
-      const locs = unwrapList<VehicleLocationPoint>(locRes.data);
+      const vehs = unwrapList<unknown>(vehRes.data, ["items", "vehicles", "data"]).map(
+        normalizeVehicle
+      );
+      const locs = unwrapList<unknown>(locRes.data, ["items", "locations", "data"]).map(
+        normalizeVehicleLocation
+      );
       setRows(
         vehs.map((v) => {
           const gps = locs.some((l) => l.vehicleId === v.vehicleId);

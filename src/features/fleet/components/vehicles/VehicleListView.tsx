@@ -26,7 +26,7 @@ import type { ColumnsType } from "antd/es/table";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { hasPermission } from "@/core/auth/rbac";
-import type { DriverDto, VehicleDto, VehicleOwnerDto } from "@/core/contracts/domain";
+import type { DriverDto, VehicleOwnerDto } from "@/core/contracts/domain";
 import { useAppStore } from "@/core/store/useAppStore";
 import { color } from "@/core/theme/tokens";
 import ConfirmModal from "@/features/shared/components/ConfirmModal";
@@ -35,7 +35,10 @@ import FilterDrawer from "@/features/shared/components/FilterDrawer";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
 import { exportRowsToExcel } from "@/features/shared/utils/exportExcel";
+import { normalizeDriver, normalizeVehicleOwner } from "@/features/users-roles/normalizers";
+import { unwrapList } from "@/features/users-roles/utils";
 import { fleetApi } from "../../api/fleetApi";
+import { normalizeVehicle, type NormalizedVehicle } from "../../api/fleetNormalizers";
 import { formatDualDate, getExpiryHealth } from "../../utils/plateNumber";
 import { appMessage as message } from "@/core/theme/feedback";
 
@@ -44,7 +47,7 @@ export function VehicleListView() {
   const userProfile = useAppStore((s) => s.userProfile);
 
   const [activeTab, setActiveTab] = useState<"regular" | "contract">("regular");
-  const [vehicles, setVehicles] = useState<VehicleDto[]>([]);
+  const [vehicles, setVehicles] = useState<NormalizedVehicle[]>([]);
   const [drivers, setDrivers] = useState<DriverDto[]>([]);
   const [owners, setOwners] = useState<VehicleOwnerDto[]>([]);
   const [loading, setLoading] = useState(true);
@@ -62,19 +65,19 @@ export function VehicleListView() {
     status?: string;
   }>({});
 
-  const [driverModalVehicle, setDriverModalVehicle] = useState<VehicleDto | null>(null);
+  const [driverModalVehicle, setDriverModalVehicle] = useState<NormalizedVehicle | null>(null);
   const [selectedDriverId, setSelectedDriverId] = useState<number | null>(null);
   const [savingDriver, setSavingDriver] = useState(false);
 
-  const [transferVehicle, setTransferVehicle] = useState<VehicleDto | null>(null);
+  const [transferVehicle, setTransferVehicle] = useState<NormalizedVehicle | null>(null);
   const [selectedOwnerId, setSelectedOwnerId] = useState<number | null>(null);
   const [savingTransfer, setSavingTransfer] = useState(false);
 
-  const [statusModalVehicle, setStatusModalVehicle] = useState<VehicleDto | null>(null);
+  const [statusModalVehicle, setStatusModalVehicle] = useState<NormalizedVehicle | null>(null);
   const [nextStatus, setNextStatus] = useState<string>("PARK");
   const [savingStatus, setSavingStatus] = useState(false);
 
-  const [deleteTarget, setDeleteTarget] = useState<VehicleDto | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<NormalizedVehicle | null>(null);
   const [deleting, setDeleting] = useState(false);
 
   const canCreate = Boolean(userProfile) && hasPermission(userProfile, "vehicle:create");
@@ -88,9 +91,27 @@ export function VehicleListView() {
         fleetApi.listDrivers({ page: 1, limit: 100 }),
         fleetApi.listVehicleOwners({ page: 1, limit: 100 }),
       ]);
-      if (vehRes.success && Array.isArray(vehRes.data)) setVehicles(vehRes.data);
-      if (drvRes.success && Array.isArray(drvRes.data)) setDrivers(drvRes.data);
-      if (ownRes.success && Array.isArray(ownRes.data)) setOwners(ownRes.data);
+      if (vehRes.success && vehRes.data) {
+        setVehicles(
+          unwrapList<unknown>(vehRes.data, ["items", "vehicles", "data"]).map(
+            normalizeVehicle
+          )
+        );
+      }
+      if (drvRes.success && drvRes.data) {
+        setDrivers(
+          unwrapList<unknown>(drvRes.data, ["drivers", "data", "items"]).map(
+            normalizeDriver
+          )
+        );
+      }
+      if (ownRes.success && ownRes.data) {
+        setOwners(
+          unwrapList<unknown>(ownRes.data, ["vehicleOwners", "data", "items"]).map(
+            normalizeVehicleOwner
+          )
+        );
+      }
     } finally {
       setLoading(false);
     }
@@ -106,9 +127,27 @@ export function VehicleListView() {
           fleetApi.listVehicleOwners({ page: 1, limit: 100 }),
         ]);
         if (!active) return;
-        if (vehRes.success && Array.isArray(vehRes.data)) setVehicles(vehRes.data);
-        if (drvRes.success && Array.isArray(drvRes.data)) setDrivers(drvRes.data);
-        if (ownRes.success && Array.isArray(ownRes.data)) setOwners(ownRes.data);
+        if (vehRes.success && vehRes.data) {
+          setVehicles(
+            unwrapList<unknown>(vehRes.data, ["items", "vehicles", "data"]).map(
+              normalizeVehicle
+            )
+          );
+        }
+        if (drvRes.success && drvRes.data) {
+          setDrivers(
+            unwrapList<unknown>(drvRes.data, ["drivers", "data", "items"]).map(
+              normalizeDriver
+            )
+          );
+        }
+        if (ownRes.success && ownRes.data) {
+          setOwners(
+            unwrapList<unknown>(ownRes.data, ["vehicleOwners", "data", "items"]).map(
+              normalizeVehicleOwner
+            )
+          );
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -143,7 +182,7 @@ export function VehicleListView() {
     });
   }, [vehicles, activeTab, appliedFilters, search]);
 
-  const handleOpenDriverModal = (vehicle: VehicleDto) => {
+  const handleOpenDriverModal = (vehicle: NormalizedVehicle) => {
     setDriverModalVehicle(vehicle);
     setSelectedDriverId(vehicle.driverId ?? null);
   };
@@ -174,7 +213,7 @@ export function VehicleListView() {
     }
   };
 
-  const handleOpenTransfer = (vehicle: VehicleDto) => {
+  const handleOpenTransfer = (vehicle: NormalizedVehicle) => {
     setTransferVehicle(vehicle);
     setSelectedOwnerId(vehicle.vehicleOwnerId);
   };
@@ -271,7 +310,19 @@ export function VehicleListView() {
     }
   };
 
-  const columns: ColumnsType<VehicleDto> = [
+  const columns: ColumnsType<NormalizedVehicle> = [
+    {
+      title: "Vehicle Type",
+      key: "vehicleTypeName",
+      render: (_, r) => (
+        <Space direction="vertical" size={2}>
+          <span>{r.vehicleTypeName || "—"}</span>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {r.capacity} {r.unitName || "Ton"}
+          </Typography.Text>
+        </Space>
+      ),
+    },
     {
       title: "Vehicle No.",
       dataIndex: "vehicleNumber",
@@ -291,22 +342,17 @@ export function VehicleListView() {
       ),
     },
     {
-      title: "Type & Capacity",
-      key: "vehicleTypeName",
+      title: "Plan",
+      key: "subscriptionPlanName",
       render: (_, r) => (
-        <Space direction="vertical" size={2}>
-          <span>{r.vehicleTypeName || "—"}</span>
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            {r.capacity} {r.unitName || "Ton"}
-          </Typography.Text>
-        </Space>
+        <Tooltip title="Manage Vehicle Subscription Plan">
+          <Link href={`/vehicle/subscription-plan/${r.vehicleId}`}>
+            <Tag color="orange" icon={<CreditCardOutlined />} style={{ cursor: "pointer" }}>
+              {r.subscriptionPlanName || "Basic"}
+            </Tag>
+          </Link>
+        </Tooltip>
       ),
-    },
-    {
-      title: "Owner",
-      dataIndex: "vehicleOwnerName",
-      key: "vehicleOwnerName",
-      render: (val?: string) => val || "—",
     },
     {
       title: "Driver",
@@ -328,21 +374,14 @@ export function VehicleListView() {
       ),
     },
     {
-      title: "Subscription",
-      key: "subscriptionPlanName",
-      render: (_, r) => (
-        <Tooltip title="Manage Vehicle Subscription Plan">
-          <Link href={`/vehicle/subscription-plan/${r.vehicleId}`}>
-            <Tag color="orange" icon={<CreditCardOutlined />} style={{ cursor: "pointer" }}>
-              {r.subscriptionPlanName || "Basic"}
-            </Tag>
-          </Link>
-        </Tooltip>
-      ),
+      title: "Sthaniya",
+      dataIndex: "sthaniyaName",
+      key: "sthaniyaName",
+      render: (val?: string) => val || "—",
     },
     {
-      title: "Document Compliance",
-      key: "compliance",
+      title: "Vehicle Status",
+      key: "status",
       render: (_, r) => {
         const checks = [
           { label: "BlueBook", health: getExpiryHealth(r.blueBookExpiry) },
@@ -351,44 +390,48 @@ export function VehicleListView() {
         const hasExpired = checks.some((c) => c.health.status === "EXPIRED");
         const hasSoon = checks.some((c) => c.health.status === "EXPIRING_SOON");
         return (
-          <Tooltip
-            title={
-              <div>
-                <div>BlueBook: {formatDualDate(r.blueBookExpiry)}</div>
-                <div>Insurance: {formatDualDate(r.insuranceExpiry)}</div>
-                <div>Route Permit: {formatDualDate(r.routePermitExpiry)}</div>
-                <div>Fitness: {formatDualDate(r.fitnessExpiry)}</div>
-              </div>
-            }
-          >
-            <Tag color={hasExpired ? "error" : hasSoon ? "warning" : "success"}>
-              {hasExpired ? "Expired Docs" : hasSoon ? "Expiring Soon" : "Compliant"}
-            </Tag>
-          </Tooltip>
+          <Space size={4} wrap>
+            <span
+              style={{ cursor: canUpdate ? "pointer" : "default" }}
+              onClick={() => {
+                if (!canUpdate) return;
+                setStatusModalVehicle(r);
+                setNextStatus(r.status);
+              }}
+            >
+              <StatusTag status={r.status} />
+            </span>
+            <StatusTag status={r.approvalStatus} />
+            <Tooltip
+              title={
+                <div>
+                  <div>BlueBook: {formatDualDate(r.blueBookExpiry)}</div>
+                  <div>Insurance: {formatDualDate(r.insuranceExpiry)}</div>
+                  <div>Route Permit: {formatDualDate(r.routePermitExpiry)}</div>
+                  <div>Fitness: {formatDualDate(r.fitnessExpiry)}</div>
+                </div>
+              }
+            >
+              <Tag color={hasExpired ? "error" : hasSoon ? "warning" : "success"}>
+                {hasExpired ? "Expired Docs" : hasSoon ? "Expiring Soon" : "Compliant"}
+              </Tag>
+            </Tooltip>
+          </Space>
         );
       },
     },
     {
-      title: "Fleet Status",
-      key: "status",
+      title: activeTab === "contract" ? "Contract Vehicle" : "Ownership",
+      key: "ownership",
       render: (_, r) => (
-        <Space size={4}>
-          <span
-            style={{ cursor: canUpdate ? "pointer" : "default" }}
-            onClick={() => {
-              if (!canUpdate) return;
-              setStatusModalVehicle(r);
-              setNextStatus(r.status);
-            }}
-          >
-            <StatusTag status={r.status} />
-          </span>
-          <StatusTag status={r.approvalStatus} />
+        <Space direction="vertical" size={2}>
+          <span>{r.vehicleOwnerName || "—"}</span>
+          {activeTab === "contract" && <Tag color="purple">Contract</Tag>}
         </Space>
       ),
     },
     {
-      title: "Actions",
+      title: "Action",
       key: "actions",
       fixed: "right",
       width: 240,
@@ -477,7 +520,7 @@ export function VehicleListView() {
         style={{ marginBottom: 12 }}
       />
 
-      <DataTable<VehicleDto>
+      <DataTable<NormalizedVehicle>
         rowKey="vehicleId"
         columns={columns}
         dataSource={filteredVehicles}

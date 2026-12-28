@@ -40,21 +40,95 @@ export async function loadDashboardData(): Promise<DashboardSummaryDto | null> {
     return null;
   }
 
+  const rawObj = res.data as Record<string, unknown>;
   const raw = res.data;
   const chart =
     raw.chartSeries && typeof raw.chartSeries === "object" ? raw.chartSeries : undefined;
+
+  let kpis = Array.isArray(raw.kpis) ? raw.kpis : [];
+  let vehicleStatusBreakdown = Array.isArray(raw.vehicleStatusBreakdown)
+    ? raw.vehicleStatusBreakdown
+    : [];
+
+  // Map live Rust dashboard/platform-admin shape: { summary, no_of_vehicles, delivery_rate }
+  if (
+    kpis.length === 0 &&
+    (rawObj.summary || rawObj.no_of_vehicles || rawObj.delivery_rate)
+  ) {
+    const summary =
+      rawObj.summary && typeof rawObj.summary === "object"
+        ? (rawObj.summary as Record<string, unknown>)
+        : {};
+    const vehicles =
+      rawObj.no_of_vehicles && typeof rawObj.no_of_vehicles === "object"
+        ? (rawObj.no_of_vehicles as Record<string, unknown>)
+        : {};
+    const delivery =
+      rawObj.delivery_rate && typeof rawObj.delivery_rate === "object"
+        ? (rawObj.delivery_rate as Record<string, unknown>)
+        : {};
+
+    const activeUsers = Number(summary.active_users ?? 0);
+    const inactiveUsers = Number(summary.inactive_users ?? 0);
+    const totalVehicles = Number(vehicles.total ?? 0);
+    const availableVehicles = Number(vehicles.available ?? 0);
+    const inJobVehicles = Number(vehicles.in_job ?? 0);
+    const otherVehicles = Number(vehicles.others ?? 0);
+    const totalRequests = Number(delivery.total_requests ?? 0);
+    const onTimeRate = Number(delivery.on_time_rate ?? 0);
+    const onTime = Number(delivery.on_time ?? 0);
+    const delayed = Number(delivery.delayed ?? 0);
+
+    kpis = [
+      {
+        key: "active_users",
+        label: "Active Users",
+        value: activeUsers,
+        delta: `${inactiveUsers} inactive`,
+        tone: "primary",
+      },
+      {
+        key: "total_vehicles",
+        label: "Fleet Vehicles",
+        value: totalVehicles,
+        delta: `${availableVehicles} available`,
+        tone: "info",
+      },
+      {
+        key: "active_trips",
+        label: "Vehicles In Job",
+        value: inJobVehicles,
+        delta: `${otherVehicles} others`,
+        tone: "warning",
+      },
+      {
+        key: "completed_delivery_rate",
+        label: "On-Time Delivery Rate",
+        value: `${onTimeRate}%`,
+        delta: `${onTime}/${totalRequests} on time (${delayed} delayed)`,
+        tone: "success",
+      },
+    ];
+
+    if (vehicleStatusBreakdown.length === 0) {
+      vehicleStatusBreakdown = [
+        { label: "Available", count: availableVehicles },
+        { label: "In Job", count: inJobVehicles },
+        { label: "Others", count: otherVehicles },
+      ];
+    }
+  }
+
   const data: DashboardSummaryDto = {
     roleCode: typeof raw.roleCode === "string" && raw.roleCode ? raw.roleCode : roleCode,
-    kpis: Array.isArray(raw.kpis) ? raw.kpis : [],
+    kpis,
     chartSeries: {
       labels: Array.isArray(chart?.labels) ? chart.labels : [],
       orders: Array.isArray(chart?.orders) ? chart.orders : [],
       trips: Array.isArray(chart?.trips) ? chart.trips : [],
       revenue: Array.isArray(chart?.revenue) ? chart.revenue : [],
     },
-    vehicleStatusBreakdown: Array.isArray(raw.vehicleStatusBreakdown)
-      ? raw.vehicleStatusBreakdown
-      : [],
+    vehicleStatusBreakdown,
     vehicleLocations: Array.isArray(raw.vehicleLocations) ? raw.vehicleLocations : [],
     ongoingTrips: Array.isArray(raw.ongoingTrips) ? raw.ongoingTrips : [],
     recentOrders: Array.isArray(raw.recentOrders) ? raw.recentOrders : [],

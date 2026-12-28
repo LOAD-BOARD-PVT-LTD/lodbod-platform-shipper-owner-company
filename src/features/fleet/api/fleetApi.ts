@@ -15,6 +15,8 @@ import type {
   VirtualCheckpointDto,
 } from "@/core/contracts/domain";
 import { bffFetch, bffProxy } from "@/features/shared/utils/bffClient";
+import { unwrapList } from "@/features/users-roles/utils";
+import { normalizeCheckpoint, normalizeVehicle } from "./fleetNormalizers";
 
 export interface ListQuery {
   page?: number;
@@ -50,12 +52,15 @@ export const fleetApi = {
     return bffProxy<{ deleted: boolean }>(`vehicle/${id}`, { method: "DELETE" });
   },
   async checkVehicleNumberUnique(vehicleNumber: string, excludeVehicleId?: number): Promise<boolean> {
-    const res = await bffProxy<VehicleDto[]>("vehicle", {
+    const res = await bffProxy<unknown>("vehicle", {
       query: { page: 1, limit: 100 },
     });
-    if (!res.success || !Array.isArray(res.data)) return true;
+    if (!res.success || !res.data) return true;
+    const list = unwrapList<unknown>(res.data, ["items", "vehicles", "data"]).map(
+      normalizeVehicle
+    );
     const normalized = vehicleNumber.trim().toLowerCase();
-    return !res.data.some(
+    return !list.some(
       (v) =>
         v.vehicleNumber.trim().toLowerCase() === normalized &&
         (excludeVehicleId === undefined || v.vehicleId !== excludeVehicleId)
@@ -137,7 +142,7 @@ export const fleetApi = {
 
   // Drivers & Owners
   listDrivers(query?: ListQuery) {
-    return bffProxy<DriverDto[]>("users/driver", { query });
+    return bffProxy<DriverDto[]>("users/drivers", { query });
   },
   updateDriver(id: number | string, payload: Partial<DriverDto>) {
     return bffProxy<{ updated: boolean }>(`users/driver/${id}`, {
@@ -215,15 +220,18 @@ export const fleetApi = {
     return bffProxy<VirtualCheckpointDto[]>("vehicle/virtual-checkpoint", { query });
   },
   async getCheckpoint(id: number | string) {
-    const res = await bffProxy<VirtualCheckpointDto[]>("vehicle/virtual-checkpoint");
-    if (!res.success || !Array.isArray(res.data)) {
+    const res = await bffProxy<unknown>("vehicle/virtual-checkpoint");
+    if (!res.success || !res.data) {
       return {
         ...res,
         data: null,
       };
     }
+    const list = unwrapList<unknown>(res.data, ["items", "checkpoints", "data"]).map(
+      normalizeCheckpoint
+    );
     const found =
-      res.data.find((cp) => String(cp.checkpointId) === String(id)) ?? null;
+      list.find((cp) => String(cp.checkpointId) === String(id)) ?? null;
     return {
       success: Boolean(found),
       data: found,
