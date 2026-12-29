@@ -1,11 +1,16 @@
 @import "tailwindcss";
 
 :root {
-  --lodbod-primary: #ea5a29;
-  --lodbod-secondary: #f75d2d;
+  --lodbod-primary: #f37847;
+  --lodbod-primary-hover: #e06332;
+  --lodbod-primary-soft: #fff2ec;
+  --lodbod-secondary: #0159b7;
   --lodbod-success: #1a9c46;
   --lodbod-danger: #dd283d;
-  --lodbod-bg: #f7f8f9;
+  --lodbod-bg: #f8fafc;
+  --lodbod-border: #eaecf0;
+  --lodbod-text: #101828;
+  --lodbod-text-muted: #475467;
 }
 
 html,
@@ -13,8 +18,47 @@ body {
   margin: 0;
   padding: 0;
   background-color: var(--lodbod-bg);
+  color: var(--lodbod-text);
+  font-family: var(--font-jakarta), var(--font-inter), -apple-system, BlinkMacSystemFont, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+*:focus-visible {
+  outline: 2px solid rgba(243, 120, 71, 0.35);
+  outline-offset: 2px;
+}
+
+.tabular-nums,
+.ant-table-cell,
+.ant-statistic-content-value {
+  font-variant-numeric: tabular-nums;
+}
+
+.ant-table-wrapper .ant-table-tbody > tr.ant-table-row:hover > td {
+  background-color: #fff9f6;
+  transition: background-color 150ms ease;
+}
+
+.lodbod-sidebar-menu .ant-menu-item,
+.lodbod-sidebar-menu .ant-menu-submenu-title {
+  transition: background-color 160ms ease, color 160ms ease;
+}
+
+.lodbod-sidebar-menu .ant-menu-item-selected {
+  position: relative;
+  font-weight: 600;
+}
+
+.lodbod-sidebar-menu .ant-menu-item-selected::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background-color: var(--lodbod-primary);
 }
 
 .lodbod-map-pin {

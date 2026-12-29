@@ -10,6 +10,7 @@ export interface RichTextEditorInnerProps {
   readOnly?: boolean;
   height?: number | string;
   placeholder?: string;
+  quillRef?: React.RefObject<ReactQuill | null>;
 }
 
 export default function RichTextEditorInner({
@@ -18,10 +19,18 @@ export default function RichTextEditorInner({
   readOnly = false,
   height = 360,
   placeholder = "Compose contract terms...",
+  quillRef,
 }: RichTextEditorInnerProps) {
   return (
-    <div style={{ marginBottom: readOnly ? 8 : 48 }}>
+    <div
+      style={{
+        marginBottom: readOnly ? 8 : 48,
+        borderRadius: 8,
+        overflow: readOnly ? "hidden" : "visible",
+      }}
+    >
       <ReactQuill
+        ref={quillRef}
         theme="snow"
         value={value}
         onChange={onChange}

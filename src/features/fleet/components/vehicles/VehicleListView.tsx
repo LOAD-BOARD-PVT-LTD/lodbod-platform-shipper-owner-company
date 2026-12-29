@@ -10,13 +10,14 @@ import {
   PlusOutlined,
   SwapOutlined,
   UserSwitchOutlined,
-  } from "@ant-design/icons";
+} from "@ant-design/icons";
 import {
   Button,
   Form,
   Modal,
   Select,
   Space,
+  Switch,
   Tabs,
   Tag,
   Tooltip,
@@ -29,6 +30,7 @@ import { hasPermission } from "@/core/auth/rbac";
 import type { DriverDto, VehicleOwnerDto } from "@/core/contracts/domain";
 import { useAppStore } from "@/core/store/useAppStore";
 import { color } from "@/core/theme/tokens";
+import { appMessage as message } from "@/core/theme/feedback";
 import ConfirmModal from "@/features/shared/components/ConfirmModal";
 import DataTable from "@/features/shared/components/DataTable";
 import FilterDrawer from "@/features/shared/components/FilterDrawer";
@@ -40,15 +42,15 @@ import { unwrapList } from "@/features/users-roles/utils";
 import { fleetApi } from "../../api/fleetApi";
 import { normalizeVehicle, type NormalizedVehicle } from "../../api/fleetNormalizers";
 import { formatDualDate, getExpiryHealth } from "../../utils/plateNumber";
-import { appMessage as message } from "@/core/theme/feedback";
 
 export function VehicleListView() {
   const router = useRouter();
   const userProfile = useAppStore((s) => s.userProfile);
 
-  const [activeTab, setActiveTab] = useState<"regular" | "contract">("regular");
+  const [activeTab, setActiveTab] = useState<"all_vehicles" | "contract_vehicles">("all_vehicles");
   const [vehicles, setVehicles] = useState<NormalizedVehicle[]>([]);
   const [drivers, setDrivers] = useState<DriverDto[]>([]);
+  const [unassignedDrivers, setUnassignedDrivers] = useState<DriverDto[]>([]);
   const [owners, setOwners] = useState<VehicleOwnerDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -67,6 +69,7 @@ export function VehicleListView() {
 
   const [driverModalVehicle, setDriverModalVehicle] = useState<NormalizedVehicle | null>(null);
   const [selectedDriverId, setSelectedDriverId] = useState<number | null>(null);
+  const [loadingModalDrivers, setLoadingModalDrivers] = useState(false);
   const [savingDriver, setSavingDriver] = useState(false);
 
   const [transferVehicle, setTransferVehicle] = useState<NormalizedVehicle | null>(null);
@@ -77,77 +80,98 @@ export function VehicleListView() {
   const [nextStatus, setNextStatus] = useState<string>("PARK");
   const [savingStatus, setSavingStatus] = useState(false);
 
+  const [togglingContractId, setTogglingContractId] = useState<number | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<NormalizedVehicle | null>(null);
   const [deleting, setDeleting] = useState(false);
 
   const canCreate = Boolean(userProfile) && hasPermission(userProfile, "vehicle:create");
   const canUpdate = Boolean(userProfile) && hasPermission(userProfile, "vehicle:update");
+  const canDelete = Boolean(userProfile) && hasPermission(userProfile, "vehicle:delete");
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    try {
+  const fetchVehiclesBundle = useCallback(
+    async (
+      tab: "all_vehicles" | "contract_vehicles" = activeTab,
+      filters = appliedFilters
+    ) => {
+      const hasServerFilters = Boolean(
+        filters.plateType || filters.approvalStatus || filters.status
+      );
+      const vehPromise = hasServerFilters
+        ? fleetApi.filterVehicles(
+            {
+              ...(filters.plateType ? { plateType: filters.plateType } : {}),
+              ...(filters.approvalStatus ? { approvalStatus: filters.approvalStatus } : {}),
+              ...(filters.status ? { vehicleStatus: filters.status, status: filters.status } : {}),
+              ...(tab === "contract_vehicles" ? { contract: true } : {}),
+            },
+            { page: 1, limit: 100 }
+          )
+        : fleetApi.listVehicles({
+            page: 1,
+            limit: 100,
+            ...(tab === "contract_vehicles" ? { contract: true } : {}),
+          });
+
       const [vehRes, drvRes, ownRes] = await Promise.all([
-        fleetApi.listVehicles({ page: 1, limit: 100 }),
+        vehPromise,
         fleetApi.listDrivers({ page: 1, limit: 100 }),
         fleetApi.listVehicleOwners({ page: 1, limit: 100 }),
       ]);
-      if (vehRes.success && vehRes.data) {
-        setVehicles(
-          unwrapList<unknown>(vehRes.data, ["items", "vehicles", "data"]).map(
-            normalizeVehicle
-          )
-        );
+
+      return {
+        vehList:
+          vehRes.success && vehRes.data
+            ? unwrapList<unknown>(vehRes.data, ["items", "vehicles", "data"]).map(
+                normalizeVehicle
+              )
+            : null,
+        drvList:
+          drvRes.success && drvRes.data
+            ? unwrapList<unknown>(drvRes.data, ["drivers", "data", "items"]).map(
+                normalizeDriver
+              )
+            : null,
+        ownList:
+          ownRes.success && ownRes.data
+            ? unwrapList<unknown>(ownRes.data, ["vehicleOwners", "data", "items"]).map(
+                normalizeVehicleOwner
+              )
+            : null,
+      };
+    },
+    [activeTab, appliedFilters]
+  );
+
+  const loadData = useCallback(
+    async (
+      tab: "all_vehicles" | "contract_vehicles" = activeTab,
+      filters = appliedFilters
+    ) => {
+      setLoading(true);
+      try {
+        const { vehList, drvList, ownList } = await fetchVehiclesBundle(tab, filters);
+        if (vehList) setVehicles(vehList);
+        if (drvList) setDrivers(drvList);
+        if (ownList) setOwners(ownList);
+      } finally {
+        setLoading(false);
       }
-      if (drvRes.success && drvRes.data) {
-        setDrivers(
-          unwrapList<unknown>(drvRes.data, ["drivers", "data", "items"]).map(
-            normalizeDriver
-          )
-        );
-      }
-      if (ownRes.success && ownRes.data) {
-        setOwners(
-          unwrapList<unknown>(ownRes.data, ["vehicleOwners", "data", "items"]).map(
-            normalizeVehicleOwner
-          )
-        );
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    },
+    [fetchVehiclesBundle, activeTab, appliedFilters]
+  );
 
   useEffect(() => {
     let active = true;
     (async () => {
       try {
-        const [vehRes, drvRes, ownRes] = await Promise.all([
-          fleetApi.listVehicles({ page: 1, limit: 100 }),
-          fleetApi.listDrivers({ page: 1, limit: 100 }),
-          fleetApi.listVehicleOwners({ page: 1, limit: 100 }),
-        ]);
+        const { vehList, drvList, ownList } = await fetchVehiclesBundle(
+          activeTab,
+          appliedFilters
+        );
         if (!active) return;
-        if (vehRes.success && vehRes.data) {
-          setVehicles(
-            unwrapList<unknown>(vehRes.data, ["items", "vehicles", "data"]).map(
-              normalizeVehicle
-            )
-          );
-        }
-        if (drvRes.success && drvRes.data) {
-          setDrivers(
-            unwrapList<unknown>(drvRes.data, ["drivers", "data", "items"]).map(
-              normalizeDriver
-            )
-          );
-        }
-        if (ownRes.success && ownRes.data) {
-          setOwners(
-            unwrapList<unknown>(ownRes.data, ["vehicleOwners", "data", "items"]).map(
-              normalizeVehicleOwner
-            )
-          );
-        }
+        if (vehList) setVehicles(vehList);
+        if (drvList) setDrivers(drvList);
+        if (ownList) setOwners(ownList);
       } finally {
         if (active) setLoading(false);
       }
@@ -155,19 +179,14 @@ export function VehicleListView() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [fetchVehiclesBundle, activeTab, appliedFilters]);
 
   const filteredVehicles = useMemo(() => {
     const q = search.trim().toLowerCase();
     return vehicles.filter((v) => {
-      const isContract = Boolean(v.isContractVehicle);
-      if (activeTab === "contract" && !isContract) return false;
-      if (activeTab === "regular" && isContract) return false;
+      if (activeTab === "contract_vehicles" && !v.isContractVehicle) return false;
       if (appliedFilters.plateType && v.plateType !== appliedFilters.plateType) return false;
-      if (
-        appliedFilters.approvalStatus &&
-        v.approvalStatus !== appliedFilters.approvalStatus
-      ) {
+      if (appliedFilters.approvalStatus && v.approvalStatus !== appliedFilters.approvalStatus) {
         return false;
       }
       if (appliedFilters.status && v.status !== appliedFilters.status) return false;
@@ -177,25 +196,59 @@ export function VehicleListView() {
         v.vehicleNumber.toLowerCase().includes(q) ||
         (v.vehicleTypeName ?? "").toLowerCase().includes(q) ||
         (v.driverName ?? "").toLowerCase().includes(q) ||
-        (v.vehicleOwnerName ?? "").toLowerCase().includes(q)
+        (v.vehicleOwnerName ?? "").toLowerCase().includes(q) ||
+        (v.sthaniyaName ?? "").toLowerCase().includes(q) ||
+        (v.gpsId ?? "").toLowerCase().includes(q)
       );
     });
   }, [vehicles, activeTab, appliedFilters, search]);
 
-  const handleOpenDriverModal = (vehicle: NormalizedVehicle) => {
+  const handleOpenDriverModal = async (vehicle: NormalizedVehicle) => {
     setDriverModalVehicle(vehicle);
     setSelectedDriverId(vehicle.driverId ?? null);
+    setLoadingModalDrivers(true);
+    try {
+      const [vehDrvRes, unassignRes] = await Promise.all([
+        fleetApi.getVehicleDrivers(vehicle.vehicleId),
+        fleetApi.getUnassignedDrivers({ page: 1, limit: 100 }),
+      ]);
+      const combined = [
+        ...(vehDrvRes.success && vehDrvRes.data
+          ? unwrapList<unknown>(vehDrvRes.data, ["drivers", "data", "items"]).map(
+              normalizeDriver
+            )
+          : []),
+        ...(unassignRes.success && unassignRes.data
+          ? unwrapList<unknown>(unassignRes.data, ["drivers", "data", "items"]).map(
+              normalizeDriver
+            )
+          : []),
+      ];
+      if (combined.length > 0) {
+        const dedup = new Map<number, DriverDto>();
+        for (const d of combined) dedup.set(d.driverId, d);
+        setUnassignedDrivers(Array.from(dedup.values()));
+      } else {
+        setUnassignedDrivers(drivers);
+      }
+    } catch {
+      setUnassignedDrivers(drivers);
+    } finally {
+      setLoadingModalDrivers(false);
+    }
   };
 
   const handleSaveDriver = async () => {
     if (!driverModalVehicle) return;
     setSavingDriver(true);
     try {
-      const chosen = drivers.find((d) => d.driverId === selectedDriverId) ?? null;
+      const chosen =
+        (unassignedDrivers.length > 0 ? unassignedDrivers : drivers).find(
+          (d) => d.driverId === selectedDriverId
+        ) ?? null;
       const res = await fleetApi.assignDriver(
         driverModalVehicle.vehicleId,
-        chosen ? chosen.driverId : null,
-        chosen ? chosen.fullName : null
+        chosen ? chosen.driverId : null
       );
       if (res.success) {
         message.success(
@@ -227,7 +280,8 @@ export function VehicleListView() {
       const res = await fleetApi.transferOwnership(
         transferVehicle.vehicleId,
         owner.vehicleOwnerId,
-        owner.companyName || owner.fullName
+        owner.companyName || owner.fullName,
+        transferVehicle.vehicleOwnerId
       );
       if (res.success) {
         message.success(
@@ -260,6 +314,27 @@ export function VehicleListView() {
     }
   };
 
+  const handleToggleContract = async (vehicle: NormalizedVehicle, checked: boolean) => {
+    setTogglingContractId(vehicle.vehicleId);
+    try {
+      const res = await fleetApi.toggleContractVehicle(vehicle.vehicleId, checked);
+      if (res.success) {
+        setVehicles((prev) =>
+          prev.map((v) =>
+            v.vehicleId === vehicle.vehicleId ? { ...v, isContractVehicle: checked } : v
+          )
+        );
+        message.success(
+          checked ? "Marked as contract vehicle" : "Removed contract vehicle flag"
+        );
+      } else {
+        message.error(res.error?.message || "Failed to update contract status");
+      }
+    } finally {
+      setTogglingContractId(null);
+    }
+  };
+
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
     if (deleteTarget.driverId) {
@@ -286,25 +361,22 @@ export function VehicleListView() {
     try {
       await exportRowsToExcel(
         filteredVehicles.map((v) => ({
-          "Vehicle Number": v.vehicleNumber,
+          "Vehicle Type": v.vehicleTypeName || "N/A",
+          "Vehicle No.": v.vehicleNumber,
+          Plan: v.subscriptionPlanName || "Basic",
+          Driver: v.driverName || "Not Assigned",
+          Sthaniya: v.sthaniyaName || "N/A",
+          "Vehicle Status": v.status,
+          "GPS ID": v.gpsId || "N/A",
+          "Contract Vehicle": v.isContractVehicle ? "Yes" : "No",
           "Plate Type": v.plateType,
-          "Vehicle Type": v.vehicleTypeName || "",
-          Category: v.vehicleCategoryName || "",
-          Owner: v.vehicleOwnerName || "",
-          Driver: v.driverName || "Unassigned",
-          Capacity: `${v.capacity} ${v.unitName || "Ton"}`,
-          Status: v.status,
-          "Approval Status": v.approvalStatus,
-          "Subscription Plan": v.subscriptionPlanName || "Basic",
           "BlueBook Expiry": v.blueBookExpiry || "",
           "Insurance Expiry": v.insuranceExpiry || "",
-          "Route Permit Expiry": v.routePermitExpiry || "",
-          "Fitness Expiry": v.fitnessExpiry || "",
         })),
         `lodbod-${activeTab}-vehicles.xlsx`,
         "Vehicles"
       );
-      message.success("Exported vehicles to Excel");
+      message.success("Exported vehicles CSV/Excel");
     } catch (err) {
       message.error(err instanceof Error ? err.message : "Export failed");
     }
@@ -359,14 +431,14 @@ export function VehicleListView() {
       key: "driverName",
       render: (_, r) => (
         <Space size={6}>
-          <span>{r.driverName || <Tag>Unassigned</Tag>}</span>
+          <span>{r.driverName || <Tag>Not Assigned</Tag>}</span>
           {canUpdate && (
             <Tooltip title="Assign / Unassign Driver">
               <Button
                 type="text"
                 size="small"
                 icon={<UserSwitchOutlined />}
-                onClick={() => handleOpenDriverModal(r)}
+                onClick={() => void handleOpenDriverModal(r)}
               />
             </Tooltip>
           )}
@@ -377,7 +449,7 @@ export function VehicleListView() {
       title: "Sthaniya",
       dataIndex: "sthaniyaName",
       key: "sthaniyaName",
-      render: (val?: string) => val || "—",
+      render: (val?: string) => val || "N/A",
     },
     {
       title: "Vehicle Status",
@@ -401,14 +473,13 @@ export function VehicleListView() {
             >
               <StatusTag status={r.status} />
             </span>
-            <StatusTag status={r.approvalStatus} />
             <Tooltip
               title={
                 <div>
                   <div>BlueBook: {formatDualDate(r.blueBookExpiry)}</div>
                   <div>Insurance: {formatDualDate(r.insuranceExpiry)}</div>
                   <div>Route Permit: {formatDualDate(r.routePermitExpiry)}</div>
-                  <div>Fitness: {formatDualDate(r.fitnessExpiry)}</div>
+                  <div>CheckPass: {formatDualDate(r.fitnessExpiry)}</div>
                 </div>
               }
             >
@@ -421,14 +492,29 @@ export function VehicleListView() {
       },
     },
     {
-      title: activeTab === "contract" ? "Contract Vehicle" : "Ownership",
-      key: "ownership",
-      render: (_, r) => (
-        <Space direction="vertical" size={2}>
-          <span>{r.vehicleOwnerName || "—"}</span>
-          {activeTab === "contract" && <Tag color="purple">Contract</Tag>}
-        </Space>
-      ),
+      title: "GPS ID",
+      dataIndex: "gpsId",
+      key: "gpsId",
+      render: (val?: string | null) => val || "—",
+    },
+    {
+      title: "Contract Vehicle",
+      key: "isContractVehicle",
+      render: (_, r) =>
+        canUpdate ? (
+          <Switch
+            size="small"
+            checked={Boolean(r.isContractVehicle)}
+            loading={togglingContractId === r.vehicleId}
+            checkedChildren="Yes"
+            unCheckedChildren="No"
+            onChange={(checked) => void handleToggleContract(r, checked)}
+          />
+        ) : (
+          <Tag color={r.isContractVehicle ? "purple" : "default"}>
+            {r.isContractVehicle ? "Yes" : "No"}
+          </Tag>
+        ),
     },
     {
       title: "Action",
@@ -464,32 +550,38 @@ export function VehicleListView() {
                   onClick={() => handleOpenTransfer(r)}
                 />
               </Tooltip>
-              <Tooltip title="Delete Vehicle">
-                <Button
-                  type="link"
-                  size="small"
-                  danger
-                  icon={<DeleteOutlined />}
-                  onClick={() => setDeleteTarget(r)}
-                />
-              </Tooltip>
             </>
+          )}
+          {canDelete && (
+            <Tooltip title="Delete Vehicle">
+              <Button
+                type="link"
+                size="small"
+                danger
+                icon={<DeleteOutlined />}
+                onClick={() => setDeleteTarget(r)}
+              >
+                Delete
+              </Button>
+            </Tooltip>
           )}
         </Space>
       ),
     },
   ];
 
+  const activeFilterCount = Object.values(appliedFilters).filter(Boolean).length;
+
   return (
     <div>
       <PageHeader
         title="Vehicles"
-        subtitle="Manage regular and contract fleet vehicles, drivers, compliance documents, and subscriptions"
+        subtitle="Track, manage and create vehicles."
         breadcrumbs={[{ title: "Dashboard", href: "/" }, { title: "Vehicles" }]}
         extra={
           <Space wrap>
             <Button icon={<DownloadOutlined />} onClick={() => void handleExport()}>
-              Export Excel
+              Export CSV
             </Button>
             {canCreate && (
               <Button
@@ -497,7 +589,7 @@ export function VehicleListView() {
                 icon={<PlusOutlined />}
                 onClick={() => router.push("/vehicle/create")}
               >
-                Create Vehicle
+                + Create New Vehicle
               </Button>
             )}
           </Space>
@@ -506,15 +598,15 @@ export function VehicleListView() {
 
       <Tabs
         activeKey={activeTab}
-        onChange={(k) => setActiveTab(k as "regular" | "contract")}
+        onChange={(k) => setActiveTab(k as "all_vehicles" | "contract_vehicles")}
         items={[
           {
-            key: "regular",
-            label: `Regular Vehicles (${vehicles.filter((v) => !v.isContractVehicle).length})`,
+            key: "all_vehicles",
+            label: "All Vehicles",
           },
           {
-            key: "contract",
-            label: `Contract Vehicles (${vehicles.filter((v) => Boolean(v.isContractVehicle)).length})`,
+            key: "contract_vehicles",
+            label: "Contract Vehicles",
           },
         ]}
         style={{ marginBottom: 12 }}
@@ -529,7 +621,9 @@ export function VehicleListView() {
         searchPlaceholder="Search plate number, driver, owner, type..."
         onSearchChange={setSearch}
         onOpenFilter={() => setFilterOpen(true)}
+        activeFilterCount={activeFilterCount}
         onRefresh={() => void loadData()}
+        scrollX={1150}
       />
 
       <FilterDrawer
@@ -573,7 +667,7 @@ export function VehicleListView() {
               ]}
             />
           </Form.Item>
-          <Form.Item label="Vehicle Operational Status">
+          <Form.Item label="Vehicle Status">
             <Select
               allowClear
               value={draftFilters.status}
@@ -597,7 +691,7 @@ export function VehicleListView() {
         onCancel={() => setDriverModalVehicle(null)}
         onOk={() => void handleSaveDriver()}
         confirmLoading={savingDriver}
-        okText="Save Assignment"
+        okText="Assign Driver"
         centered
       >
         <div style={{ marginTop: 12 }}>
@@ -605,15 +699,18 @@ export function VehicleListView() {
           <Select
             allowClear
             showSearch
+            loading={loadingModalDrivers}
             optionFilterProp="label"
             style={{ width: "100%", marginTop: 8 }}
             placeholder="Select a driver..."
             value={selectedDriverId ?? undefined}
             onChange={(val) => setSelectedDriverId(val ?? null)}
-            options={drivers.map((d) => ({
-              label: `${d.fullName} (${d.contactNumber})`,
-              value: d.driverId,
-            }))}
+            options={(unassignedDrivers.length > 0 ? unassignedDrivers : drivers).map(
+              (d) => ({
+                label: `${d.fullName} (${d.contactNumber})`,
+                value: d.driverId,
+              })
+            )}
           />
         </div>
       </Modal>
@@ -629,7 +726,7 @@ export function VehicleListView() {
         centered
       >
         <div style={{ marginTop: 12 }}>
-          <Typography.Text>New Vehicle Owner:</Typography.Text>
+          <Typography.Text>Transfer to:</Typography.Text>
           <Select
             showSearch
             optionFilterProp="label"
@@ -648,15 +745,15 @@ export function VehicleListView() {
       {/* Change Operational Status Modal */}
       <Modal
         open={Boolean(statusModalVehicle)}
-        title={`Update Vehicle Status — ${statusModalVehicle?.vehicleNumber ?? ""}`}
+        title={`Change Status — ${statusModalVehicle?.vehicleNumber ?? ""}`}
         onCancel={() => setStatusModalVehicle(null)}
         onOk={() => void handleSaveStatus()}
         confirmLoading={savingStatus}
-        okText="Update Status"
+        okText="Confirm"
         centered
       >
         <div style={{ marginTop: 12 }}>
-          <Typography.Text>Operational Status:</Typography.Text>
+          <Typography.Text>Vehicle Status:</Typography.Text>
           <Select
             style={{ width: "100%", marginTop: 8 }}
             value={nextStatus}

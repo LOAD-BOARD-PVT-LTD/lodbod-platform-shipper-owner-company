@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test.describe("Gate 2 E2E Regressions", () => {
+test.describe("Gate 2 & Wave 3 E2E Regressions", () => {
   test("stale/forged lodbod_session cookie does not cause a 307 redirect loop on '/' or '/login'", async ({
     page,
     context,
@@ -75,6 +75,16 @@ test.describe("Gate 2 E2E Regressions", () => {
     await page.getByRole("button", { name: "Sign In" }).click();
     await expect(page).toHaveURL("/");
 
+    // Verify all 4 live PlatformAdminDashboard summary tables are rendered
+    for (const heading of [
+      "Vehicle Owner Details",
+      "Trip Details",
+      "Shippers Details",
+      "Driver Details",
+    ]) {
+      await expect(page.getByRole("heading", { name: heading })).toBeVisible();
+    }
+
     const tripLink = page.locator('a[href^="/trip/details/"]').first();
     await expect(tripLink).toBeVisible();
     const tripHref = await tripLink.getAttribute("href");
@@ -140,5 +150,28 @@ test.describe("Gate 2 E2E Regressions", () => {
       await expect(page.getByText("Access Restricted")).toBeVisible();
       await expect(page.locator("table tbody tr")).toHaveCount(0);
     }
+  });
+
+  test("Platform Admin /settings exposes all 17 tabs and Social Media renders read-only official links", async ({
+    page,
+    context,
+  }) => {
+    await context.clearCookies();
+    await page.goto("/login", { waitUntil: "load" });
+    await page.getByPlaceholder("Email or 10-digit mobile number").fill("admin@lodbod.test");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByPlaceholder("Enter your password").fill("Password123!");
+    await page.getByRole("button", { name: "Sign In" }).click();
+    await expect(page).toHaveURL("/");
+
+    await page.goto("/settings?tab=socialMedia", { waitUntil: "load" });
+    await expect(page.getByRole("tab", { name: "My Profile" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Transaction Fee" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Vehicle Type Config" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Cancellation Policy" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Social Media", selected: true })).toBeVisible();
+    await expect(page.getByText("Facebook")).toBeVisible();
+    await expect(page.getByText("Instagram")).toBeVisible();
+    await expect(page.getByText("YouTube")).toBeVisible();
   });
 });

@@ -4,10 +4,6 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { CheckCircleOutlined, CloseCircleOutlined } from "@ant-design/icons";
 import { Badge, Popover, Space, Tag } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import {
-  normalizeVehicle,
-  normalizeVehicleLocation,
-} from "@/features/fleet/api/fleetNormalizers";
 import { bffProxy } from "@/features/shared/utils/bffClient";
 import { unwrapList } from "@/features/users-roles/utils";
 import ReportTableShell, { type ReportFilterState } from "./ReportTableShell";
@@ -17,15 +13,97 @@ interface ChecklistRow {
   vehicleNumber: string;
   vehicleOwnerName: string;
   ownerLoggedIn: boolean;
-  driverName: string;
+  contactNumber: string;
+  sthaniya: string;
+  gpsDetail: string;
+  assignedDriver: string;
   driverLoggedIn: boolean;
-  gpsTracking: boolean;
+  trackingDetails: string;
   bluebook: boolean;
   insurance: boolean;
   routePermit: boolean;
   checkPass: boolean;
   approvalStatus: string;
-  createdAt: string;
+  isPendingOwner: boolean;
+}
+
+function normalizeChecklistRow(raw: unknown, idx: number): ChecklistRow {
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const owners = Array.isArray(o.vehicleOwner) ? o.vehicleOwner : [];
+  const beneficiaryOwner = owners.find(
+    (item) =>
+      item &&
+      typeof item === "object" &&
+      (item as Record<string, unknown>).ownerType === "BENEFICIARY"
+  ) as Record<string, unknown> | undefined;
+  const firstOwner = (beneficiaryOwner ??
+    (owners[0] && typeof owners[0] === "object" ? owners[0] : {})) as Record<
+    string,
+    unknown
+  >;
+  const singleOwnerObj =
+    !Array.isArray(o.vehicleOwner) && o.vehicleOwner && typeof o.vehicleOwner === "object"
+      ? (o.vehicleOwner as Record<string, unknown>)
+      : undefined;
+  const vehicleOwnerName =
+    String(
+      firstOwner.ownerName ??
+        firstOwner.name ??
+        singleOwnerObj?.ownerName ??
+        singleOwnerObj?.name ??
+        (typeof o.vehicleOwner === "string" ? o.vehicleOwner : "")
+    ).trim() || "N/A";
+  const docObj = (o.vehicleDocument && typeof o.vehicleDocument === "object"
+    ? o.vehicleDocument
+    : {}) as Record<string, unknown>;
+  const driverObj = (o.driver && typeof o.driver === "object" ? o.driver : {}) as Record<
+    string,
+    unknown
+  >;
+  const sthaniyaList = Array.isArray(o.sthaniyaList) ? o.sthaniyaList : [];
+
+  const driverName =
+    String(
+      o.assignedDriver ??
+        ([driverObj.firstName, driverObj.lastName].filter(Boolean).join(" ") || "N/A")
+    );
+  const gpsDetail = String(
+    o.gpsDetail ?? driverObj.deviceIdentifier ?? "N/A"
+  );
+  const trackingDetails = String(
+    o.trackingDetails ?? (gpsDetail !== "N/A" ? "YES" : "NO")
+  );
+  const docChecklistStr = String(o.documentChecklist ?? "").toLowerCase();
+
+  return {
+    vehicleId: Number(o.vehicleId ?? idx + 1),
+    vehicleNumber: String(o.vehicleNumber ?? "—"),
+    vehicleOwnerName,
+    ownerLoggedIn: Boolean(
+      firstOwner.isLogin ?? singleOwnerObj?.isLogin ?? o.ownerLoggedIn ?? true
+    ),
+    contactNumber: String(o.contactNumber ?? firstOwner.contactNumber ?? "N/A"),
+    sthaniya:
+      sthaniyaList.length > 0
+        ? sthaniyaList.join(", ")
+        : String(o.sthaniya ?? "N/A"),
+    gpsDetail,
+    assignedDriver: driverName,
+    driverLoggedIn: Boolean(driverObj.isLogin ?? o.driverLoggedIn ?? (driverName !== "N/A" && driverName !== "Unassigned")),
+    trackingDetails,
+    bluebook: Boolean(docObj.bluebookDocument ?? docChecklistStr === "complete"),
+    insurance: Boolean(
+      (Array.isArray(docObj.insurance) && docObj.insurance.length > 0) ||
+        docChecklistStr === "complete"
+    ),
+    routePermit: Boolean(
+      (Array.isArray(docObj.routePermit) && docObj.routePermit.length > 0) ||
+        docChecklistStr === "complete"
+    ),
+    checkPass: Boolean(docObj.checkPassDocument ?? docChecklistStr === "complete"),
+    approvalStatus: String(o.approvalStatus ?? "APPROVED"),
+    isPendingOwner: Array.isArray(o.vehicleOwner) && o.vehicleOwner.length === 0,
+  };
 }
 
 export function VehicleChecklistReportView() {
@@ -39,36 +117,15 @@ export function VehicleChecklistReportView() {
 
   const fetchChecklist = useCallback(async () => {
     try {
-      const [vehRes, locRes] = await Promise.all([
-        bffProxy<unknown>("vehicle"),
-        bffProxy<unknown>("vehicle/vehicle-locations"),
-      ]);
-      const vehs = unwrapList<unknown>(vehRes.data, ["items", "vehicles", "data"]).map(
-        normalizeVehicle
-      );
-      const locs = unwrapList<unknown>(locRes.data, ["items", "locations", "data"]).map(
-        normalizeVehicleLocation
-      );
-      setRows(
-        vehs.map((v) => {
-          const gps = locs.some((l) => l.vehicleId === v.vehicleId);
-          return {
-            vehicleId: v.vehicleId,
-            vehicleNumber: v.vehicleNumber,
-            vehicleOwnerName: v.vehicleOwnerName ?? "—",
-            ownerLoggedIn: v.approvalStatus === "APPROVED",
-            driverName: v.driverName ?? "Unassigned",
-            driverLoggedIn: Boolean(v.driverId && gps),
-            gpsTracking: gps,
-            bluebook: Boolean(v.blueBookExpiry),
-            insurance: Boolean(v.insuranceExpiry),
-            routePermit: Boolean(v.routePermitExpiry),
-            checkPass: Boolean(v.fitnessExpiry),
-            approvalStatus: v.approvalStatus,
-            createdAt: v.createdAt,
-          };
-        })
-      );
+      const res = await bffProxy<unknown>("vehicle/vehicle-checklist-report", {
+        query: { page: 1, limit: 50 },
+      });
+      if (res.success && res.data) {
+        const list = unwrapList<unknown>(res.data, ["vehicles", "items", "data"]);
+        setRows(list.map(normalizeChecklistRow));
+      } else {
+        setRows([]);
+      }
     } finally {
       setLoading(false);
     }
@@ -86,7 +143,9 @@ export function VehicleChecklistReportView() {
       return (
         r.vehicleNumber.toLowerCase().includes(q) ||
         r.vehicleOwnerName.toLowerCase().includes(q) ||
-        r.driverName.toLowerCase().includes(q)
+        r.contactNumber.toLowerCase().includes(q) ||
+        r.sthaniya.toLowerCase().includes(q) ||
+        r.assignedDriver.toLowerCase().includes(q)
       );
     });
   }, [rows, search, filters]);
@@ -106,23 +165,33 @@ export function VehicleChecklistReportView() {
       render: (num: string, r) => (
         <Space>
           <span style={{ fontWeight: 600 }}>{num}</span>
-          {r.approvalStatus !== "APPROVED" && <Badge count="Pending" color="#faad14" />}
+          {r.isPendingOwner && <Badge count="Pending" color="#faad14" />}
         </Space>
       ),
     },
     {
       title: "Vehicle Owner",
-      key: "owner",
+      key: "vehicleOwner",
       render: (_, r) => (
-        <Space>
+        <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
           <span>{r.vehicleOwnerName}</span>
           <DocBadge ok={r.ownerLoggedIn} />
-        </Space>
+        </div>
       ),
     },
     {
+      title: "Contact Number",
+      dataIndex: "contactNumber",
+      key: "contactNumber",
+    },
+    {
+      title: "Sthaniya",
+      dataIndex: "sthaniya",
+      key: "sthaniya",
+    },
+    {
       title: "Document Checklist",
-      key: "docs",
+      key: "documentChecklist",
       render: (_, r) => {
         const items = [
           { label: "Bluebook", ok: r.bluebook },
@@ -130,10 +199,9 @@ export function VehicleChecklistReportView() {
           { label: "Route Permit", ok: r.routePermit },
           { label: "Check Pass", ok: r.checkPass },
         ];
-        const passed = items.filter((i) => i.ok).length;
         return (
           <Popover
-            title="Compliance Checklist"
+            title="Document Checklist"
             content={
               <Space direction="vertical" size={4}>
                 {items.map((item) => (
@@ -141,36 +209,40 @@ export function VehicleChecklistReportView() {
                     key={item.label}
                     style={{ display: "flex", justifyContent: "space-between", gap: 16 }}
                   >
-                    <span>{item.label}</span>
+                    <span>{item.label}:</span>
                     <DocBadge ok={item.ok} />
                   </div>
                 ))}
               </Space>
             }
           >
-            <Tag color={passed === 4 ? "success" : "warning"} style={{ cursor: "pointer" }}>
-              {passed}/4 Verified
-            </Tag>
+            <a style={{ fontWeight: 500 }}>View Checklist</a>
           </Popover>
         );
       },
     },
     {
+      title: "GPS Detail",
+      dataIndex: "gpsDetail",
+      key: "gpsDetail",
+    },
+    {
       title: "Assigned Driver",
-      key: "driver",
+      key: "assignedDriver",
       render: (_, r) => (
-        <Space>
-          <span>{r.driverName}</span>
+        <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+          <span>{r.assignedDriver}</span>
           <DocBadge ok={r.driverLoggedIn} />
-        </Space>
+        </div>
       ),
     },
     {
-      title: "Tracking Active",
-      key: "tracking",
-      render: (_, r) => (
-        <Tag color={r.gpsTracking ? "success" : "default"}>
-          {r.gpsTracking ? "YES" : "NO"}
+      title: "Tracking Details",
+      dataIndex: "trackingDetails",
+      key: "trackingDetails",
+      render: (val: string) => (
+        <Tag color={val === "YES" || val === "Active" ? "success" : "default"}>
+          {val}
         </Tag>
       ),
     },
@@ -185,9 +257,13 @@ export function VehicleChecklistReportView() {
       columns={columns}
       dataSource={filtered}
       loading={loading}
+      scrollX={1200}
       searchValue={search}
       onSearchChange={setSearch}
-      onRefresh={() => void fetchChecklist()}
+      onRefresh={() => {
+        setLoading(true);
+        void fetchChecklist();
+      }}
       statusOptions={[
         { label: "Approved", value: "APPROVED" },
         { label: "Pending", value: "PENDING" },
@@ -199,12 +275,15 @@ export function VehicleChecklistReportView() {
         "S.N.": idx + 1,
         "Vehicle Number": r.vehicleNumber,
         "Vehicle Owner": r.vehicleOwnerName,
+        "Contact Number": r.contactNumber,
+        Sthaniya: r.sthaniya,
         Bluebook: r.bluebook ? "Yes" : "No",
         Insurance: r.insurance ? "Yes" : "No",
         "Route Permit": r.routePermit ? "Yes" : "No",
         "Check Pass": r.checkPass ? "Yes" : "No",
-        Driver: r.driverName,
-        "GPS Active": r.gpsTracking ? "Yes" : "No",
+        "GPS Detail": r.gpsDetail,
+        "Assigned Driver": r.assignedDriver,
+        "Tracking Details": r.trackingDetails,
       })}
     />
   );

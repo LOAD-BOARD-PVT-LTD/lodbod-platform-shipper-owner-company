@@ -409,6 +409,39 @@ export interface RoleDto {
   userCount?: number;
 }
 
+export interface DashboardVehicleOwnerSummaryItem {
+  id: number;
+  name: string;
+  contactNumber: string;
+  ownerType: string;
+  status: string;
+}
+
+export interface DashboardTripSummaryItem {
+  id: number;
+  tripNumber: string;
+  vehicleNumber: string;
+  from: string;
+  to: string;
+  tripStatus: string;
+}
+
+export interface DashboardShipperSummaryItem {
+  id: number;
+  name: string;
+  contactNumber: string;
+  status: string;
+}
+
+export interface DashboardDriverSummaryItem {
+  id: number;
+  name: string;
+  contactNumber: string;
+  assignedVehicle: string;
+  vehicleOwner: string;
+  status: string;
+}
+
 export interface DashboardSummaryDto {
   roleCode: string;
   kpis: Array<{
@@ -432,4 +465,8 @@ export interface DashboardSummaryDto {
   ongoingTrips: TripDto[];
   recentOrders: OrderDto[];
   announcements: ContentItemDto[];
+  vehicleOwnerSummary?: DashboardVehicleOwnerSummaryItem[];
+  tripSummary?: DashboardTripSummaryItem[];
+  shipperSummary?: DashboardShipperSummaryItem[];
+  driverSummary?: DashboardDriverSummaryItem[];
 }

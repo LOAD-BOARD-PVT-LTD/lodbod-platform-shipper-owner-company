@@ -2,7 +2,7 @@
 
 import React from "react";
 import { Card } from "antd";
-import { color } from "@/core/theme/tokens";
+import { color, elevation } from "@/core/theme/tokens";
 
 export interface ChartCardProps {
   title: string;
@@ -15,17 +15,20 @@ export function ChartCard({ title, subtitle, extra, children }: ChartCardProps) 
   return (
     <Card
       title={
-        <div>
-          <div style={{ fontWeight: 600, color: color.TEXT_COLOR }}>{title}</div>
+        <div style={{ padding: "2px 0" }}>
+          <div style={{ fontWeight: 600, fontSize: 15, color: color.TEXT_COLOR }}>{title}</div>
           {subtitle && (
-            <div style={{ fontSize: 12, fontWeight: 400, color: color.TEXT }}>{subtitle}</div>
+            <div style={{ fontSize: 12, fontWeight: 400, color: color.CONTENT, marginTop: 2 }}>
+              {subtitle}
+            </div>
           )}
         </div>
       }
       extra={extra}
       style={{
-        borderRadius: 10,
+        borderRadius: 12,
         borderColor: color.BORDER_GREY,
+        boxShadow: elevation.CARD_SHADOW,
         height: "100%",
       }}
     >

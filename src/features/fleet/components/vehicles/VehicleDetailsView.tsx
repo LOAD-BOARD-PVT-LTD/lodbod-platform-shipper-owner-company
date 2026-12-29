@@ -7,7 +7,7 @@ import {
   CreditCardOutlined,
   EditOutlined,
   EyeOutlined,
-  } from "@ant-design/icons";
+} from "@ant-design/icons";
 import {
   Button,
   Card,
@@ -22,14 +22,14 @@ import {
 } from "antd";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import type { VehicleDto } from "@/core/contracts/domain";
+import { appMessage as message } from "@/core/theme/feedback";
 import { color } from "@/core/theme/tokens";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
 import { fleetApi } from "../../api/fleetApi";
+import { normalizeVehicle, type NormalizedVehicle } from "../../api/fleetNormalizers";
 import { formatDualDate, getExpiryHealth } from "../../utils/plateNumber";
 import ReviewActionModal, { type ReviewActionKind } from "../tqms/ReviewActionModal";
-import { appMessage as message } from "@/core/theme/feedback";
 
 export function VehicleDetailsView({
   vehicleId,
@@ -41,7 +41,7 @@ export function VehicleDetailsView({
   tqmsEndpoint?: boolean;
 }) {
   const router = useRouter();
-  const [vehicle, setVehicle] = useState<VehicleDto | null>(null);
+  const [vehicle, setVehicle] = useState<NormalizedVehicle | null>(null);
   const [loading, setLoading] = useState(true);
   const [previewDoc, setPreviewDoc] = useState<{ title: string; url: string } | null>(null);
 
@@ -51,35 +51,36 @@ export function VehicleDetailsView({
   }>({ open: false, action: "APPROVE" });
   const [submitting, setSubmitting] = useState(false);
 
+  const fetchVehicle = useCallback(async (): Promise<NormalizedVehicle | null> => {
+    const res = tqmsEndpoint
+      ? await fleetApi.getPendingVehicleDetail(vehicleId)
+      : await fleetApi.getVehicle(vehicleId);
+    if (res.success && res.data) {
+      return normalizeVehicle(res.data);
+    }
+    if (tqmsEndpoint) {
+      const fallback = await fleetApi.getTqmsVehicleDetail(vehicleId);
+      return fallback.success && fallback.data ? normalizeVehicle(fallback.data) : null;
+    }
+    return null;
+  }, [vehicleId, tqmsEndpoint]);
+
   const loadVehicle = useCallback(async () => {
     setLoading(true);
     try {
-      const res = tqmsEndpoint
-        ? await fleetApi.getTqmsVehicleDetail(vehicleId)
-        : await fleetApi.getVehicle(vehicleId);
-      if (res.success && res.data) {
-        setVehicle(res.data);
-      } else {
-        setVehicle(null);
-      }
+      const v = await fetchVehicle();
+      setVehicle(v);
     } finally {
       setLoading(false);
     }
-  }, [vehicleId, tqmsEndpoint]);
+  }, [fetchVehicle]);
 
   useEffect(() => {
     let active = true;
     (async () => {
       try {
-        const res = tqmsEndpoint
-          ? await fleetApi.getTqmsVehicleDetail(vehicleId)
-          : await fleetApi.getVehicle(vehicleId);
-        if (!active) return;
-        if (res.success && res.data) {
-          setVehicle(res.data);
-        } else {
-          setVehicle(null);
-        }
+        const v = await fetchVehicle();
+        if (active) setVehicle(v);
       } finally {
         if (active) setLoading(false);
       }
@@ -87,7 +88,7 @@ export function VehicleDetailsView({
     return () => {
       active = false;
     };
-  }, [vehicleId, tqmsEndpoint]);
+  }, [fetchVehicle]);
 
   const handleReviewSubmit = async (values: {
     action: ReviewActionKind;
@@ -165,7 +166,7 @@ export function VehicleDetailsView({
         }
       />
 
-      <Card loading={loading} style={{ borderRadius: 10, borderColor: color.BORDER_GREY }}>
+      <Card loading={loading} style={{ borderRadius: 12, borderColor: color.BORDER_GREY }}>
         {!vehicle ? (
           <Empty description="Vehicle not found" />
         ) : (
@@ -175,59 +176,90 @@ export function VehicleDetailsView({
                 key: "details",
                 label: "Vehicle Details",
                 children: (
-                  <Descriptions bordered column={{ xs: 1, md: 2 }} size="small">
-                    <Descriptions.Item label="Vehicle Number">
-                      <Typography.Text strong>{vehicle.vehicleNumber}</Typography.Text>
-                    </Descriptions.Item>
-                    <Descriptions.Item label="Plate Type">
-                      {vehicle.plateType} {vehicle.plateColor ? `(${vehicle.plateColor})` : ""}
-                    </Descriptions.Item>
-                    <Descriptions.Item label="Vehicle Category">
-                      {vehicle.vehicleCategoryName || "—"}
-                    </Descriptions.Item>
-                    <Descriptions.Item label="Vehicle Type">
-                      {vehicle.vehicleTypeName || "—"}
-                    </Descriptions.Item>
-                    <Descriptions.Item label="Capacity">
-                      {vehicle.capacity} {vehicle.unitName || "Ton"}
-                    </Descriptions.Item>
-                    <Descriptions.Item label="Contract Vehicle">
-                      <Tag color={vehicle.isContractVehicle ? "blue" : "default"}>
-                        {vehicle.isContractVehicle ? "Contract Vehicle" : "Regular Vehicle"}
-                      </Tag>
-                    </Descriptions.Item>
-                    <Descriptions.Item label="Operational Status">
-                      <StatusTag status={vehicle.status} />
-                    </Descriptions.Item>
-                    <Descriptions.Item label="Approval Status">
-                      <StatusTag status={vehicle.approvalStatus} />
-                    </Descriptions.Item>
-                    <Descriptions.Item label="Assigned Driver">
-                      {vehicle.driverName || "Unassigned"}
-                    </Descriptions.Item>
-                    <Descriptions.Item label="Registered At">
-                      {formatDualDate(vehicle.createdAt)}
-                    </Descriptions.Item>
-                  </Descriptions>
-                ),
-              },
-              {
-                key: "owner",
-                label: "Owner Details",
-                children: (
-                  <Descriptions bordered column={1} size="small">
-                    <Descriptions.Item label="Owner Name / Company">
-                      {vehicle.vehicleOwnerName || "—"}
-                    </Descriptions.Item>
-                    <Descriptions.Item label="Owner ID">
-                      #{vehicle.vehicleOwnerId}
-                    </Descriptions.Item>
-                  </Descriptions>
+                  <Space direction="vertical" style={{ width: "100%" }} size={20}>
+                    <Descriptions bordered column={{ xs: 1, md: 2 }} size="small">
+                      <Descriptions.Item label="Vehicle Number">
+                        <Typography.Text strong>{vehicle.vehicleNumber}</Typography.Text>
+                      </Descriptions.Item>
+                      <Descriptions.Item label="Plate Type">
+                        {vehicle.plateType} {vehicle.plateColor ? `(${vehicle.plateColor})` : ""}
+                      </Descriptions.Item>
+                      <Descriptions.Item label="Vehicle Category">
+                        {vehicle.vehicleCategoryName || "—"}
+                      </Descriptions.Item>
+                      <Descriptions.Item label="Vehicle Type">
+                        {vehicle.vehicleTypeName || "—"}
+                      </Descriptions.Item>
+                      <Descriptions.Item label="Capacity">
+                        {vehicle.capacity} {vehicle.unitName || "Ton"}
+                      </Descriptions.Item>
+                      <Descriptions.Item label="No. of Tires">
+                        {vehicle.tireCount ?? "—"}
+                      </Descriptions.Item>
+                      <Descriptions.Item label="Engine Number">
+                        {vehicle.engineNumber || "—"}
+                      </Descriptions.Item>
+                      <Descriptions.Item label="Chassis Number">
+                        {vehicle.chassisNumber || "—"}
+                      </Descriptions.Item>
+                      <Descriptions.Item label="Company Name">
+                        {vehicle.companyName || "—"}
+                      </Descriptions.Item>
+                      <Descriptions.Item label="Model Number">
+                        {vehicle.modelNo || "—"}
+                      </Descriptions.Item>
+                      <Descriptions.Item label="Tare Weight (kg)">
+                        {vehicle.tareWeight ?? "—"}
+                      </Descriptions.Item>
+                      <Descriptions.Item label="GPS ID">
+                        {vehicle.gpsId || "—"}
+                      </Descriptions.Item>
+                      <Descriptions.Item label="Contract Vehicle">
+                        <Tag color={vehicle.isContractVehicle ? "blue" : "default"}>
+                          {vehicle.isContractVehicle ? "Contract Vehicle" : "Regular Vehicle"}
+                        </Tag>
+                      </Descriptions.Item>
+                      <Descriptions.Item label="Operational Status">
+                        <StatusTag status={vehicle.status} />
+                      </Descriptions.Item>
+                      <Descriptions.Item label="Approval Status">
+                        <StatusTag status={vehicle.approvalStatus} />
+                      </Descriptions.Item>
+                      <Descriptions.Item label="Assigned Driver">
+                        {vehicle.driverName || "Unassigned"}
+                      </Descriptions.Item>
+                      <Descriptions.Item label="Registration Date">
+                        {formatDualDate(vehicle.registrationDate || vehicle.createdAt)}
+                      </Descriptions.Item>
+                      <Descriptions.Item label="Registered At">
+                        {formatDualDate(vehicle.createdAt)}
+                      </Descriptions.Item>
+                    </Descriptions>
+
+                    <div>
+                      <Typography.Title level={5} style={{ marginBottom: 8 }}>
+                        Sthaniya
+                      </Typography.Title>
+                      {vehicle.sthaniyaList && vehicle.sthaniyaList.length > 0 ? (
+                        <Space wrap>
+                          {vehicle.sthaniyaList.map((s) => (
+                            <Tag key={s} color="geekblue">
+                              {s}
+                            </Tag>
+                          ))}
+                        </Space>
+                      ) : vehicle.sthaniyaName ? (
+                        <Tag color="geekblue">{vehicle.sthaniyaName}</Tag>
+                      ) : (
+                        <Typography.Text type="secondary">No any Sthaniya</Typography.Text>
+                      )}
+                    </div>
+                  </Space>
                 ),
               },
               {
                 key: "documents",
-                label: "Documents & Expiry",
+                label: "Documents",
                 children: (
                   <Space direction="vertical" style={{ width: "100%" }} size={16}>
                     <Descriptions bordered column={1} size="small">
@@ -240,7 +272,7 @@ export function VehicleDetailsView({
                       <Descriptions.Item label="Route Permit Expiry">
                         {renderExpiryTag(vehicle.routePermitExpiry)}
                       </Descriptions.Item>
-                      <Descriptions.Item label="Fitness / CheckPass Expiry">
+                      <Descriptions.Item label="CheckPass / Fitness Expiry">
                         {renderExpiryTag(vehicle.fitnessExpiry)}
                       </Descriptions.Item>
                     </Descriptions>
@@ -282,6 +314,48 @@ export function VehicleDetailsView({
                     )}
                   </Space>
                 ),
+              },
+              {
+                key: "owner",
+                label: "Owner Details",
+                children:
+                  vehicle.vehicleOwnerEntries && vehicle.vehicleOwnerEntries.length > 0 ? (
+                    <List
+                      bordered
+                      dataSource={vehicle.vehicleOwnerEntries}
+                      renderItem={(entry) => (
+                        <List.Item>
+                          <Descriptions column={{ xs: 1, md: 2 }} size="small" style={{ width: "100%" }}>
+                            <Descriptions.Item label="Owner Name">
+                              <Space>
+                                <Typography.Text strong>{entry.ownerName || "—"}</Typography.Text>
+                                {entry.isMainPaperOwner && <Tag color="orange">Main Owner</Tag>}
+                              </Space>
+                            </Descriptions.Item>
+                            <Descriptions.Item label="Owner Type">
+                              {entry.ownerType || "BENEFICIARY"}{" "}
+                              {entry.subType ? `(${entry.subType})` : ""}
+                            </Descriptions.Item>
+                            <Descriptions.Item label="Contact Number">
+                              {entry.contactNumber || "—"}
+                            </Descriptions.Item>
+                            <Descriptions.Item label="Address">
+                              {entry.address || "—"}
+                            </Descriptions.Item>
+                          </Descriptions>
+                        </List.Item>
+                      )}
+                    />
+                  ) : (
+                    <Descriptions bordered column={1} size="small">
+                      <Descriptions.Item label="Owner Name / Company">
+                        {vehicle.vehicleOwnerName || "—"}
+                      </Descriptions.Item>
+                      <Descriptions.Item label="Owner ID">
+                        #{vehicle.vehicleOwnerId}
+                      </Descriptions.Item>
+                    </Descriptions>
+                  ),
               },
               {
                 key: "subscription",

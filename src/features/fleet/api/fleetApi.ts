@@ -16,7 +16,7 @@ import type {
 } from "@/core/contracts/domain";
 import { bffFetch, bffProxy } from "@/features/shared/utils/bffClient";
 import { unwrapList } from "@/features/users-roles/utils";
-import { normalizeCheckpoint, normalizeVehicle } from "./fleetNormalizers";
+import { normalizeCheckpoint } from "./fleetNormalizers";
 
 export interface ListQuery {
   page?: number;
@@ -28,13 +28,36 @@ export interface ListQuery {
 
 export const fleetApi = {
   // Reference data (cached via BFF reference endpoint)
-  getReference<T = unknown>(kind: "units" | "vehicle-types" | "vehicle-categories" | "plate-colors" | "policy-types" | "insurance-companies" | "sthaniya" | "divisions") {
+  getReference<T = unknown>(
+    kind:
+      | "units"
+      | "vehicle-types"
+      | "vehicle-categories"
+      | "plate-colors"
+      | "policy-types"
+      | "insurance-companies"
+      | "sthaniya"
+      | "divisions"
+  ) {
     return bffFetch<T>(`/api/bff/reference/${kind}`);
   },
 
   // Vehicles
   listVehicles(query?: ListQuery) {
     return bffProxy<VehicleDto[]>("vehicle", { query });
+  },
+  filterVehicles(body: Record<string, unknown>, query?: ListQuery) {
+    return bffProxy<VehicleDto[]>("vehicle/filter", {
+      method: "POST",
+      query,
+      body,
+    });
+  },
+  partialSearchVehicles(search: string) {
+    return bffProxy<VehicleDto[]>("vehicle/partial-search", {
+      method: "POST",
+      body: { search },
+    });
   },
   getVehicle(id: number | string) {
     return bffProxy<VehicleDto>(`vehicle/get-vehicle/${id}`);
@@ -52,36 +75,80 @@ export const fleetApi = {
     return bffProxy<{ deleted: boolean }>(`vehicle/${id}`, { method: "DELETE" });
   },
   async checkVehicleNumberUnique(vehicleNumber: string, excludeVehicleId?: number): Promise<boolean> {
-    const res = await bffProxy<unknown>("vehicle", {
-      query: { page: 1, limit: 100 },
+    const trimmed = vehicleNumber.trim();
+    if (!trimmed) return true;
+    const res = await bffProxy<Record<string, unknown>>("vehicle/unique-vehicle-number", {
+      method: "POST",
+      body: {
+        vehicleNumber: trimmed,
+        ...(excludeVehicleId !== undefined ? { vehicleId: excludeVehicleId } : {}),
+      },
     });
-    if (!res.success || !res.data) return true;
-    const list = unwrapList<unknown>(res.data, ["items", "vehicles", "data"]).map(
-      normalizeVehicle
-    );
-    const normalized = vehicleNumber.trim().toLowerCase();
-    return !list.some(
-      (v) =>
-        v.vehicleNumber.trim().toLowerCase() === normalized &&
-        (excludeVehicleId === undefined || v.vehicleId !== excludeVehicleId)
-    );
+    if (!res.success || !res.data || typeof res.data !== "object") {
+      return true;
+    }
+    const d = res.data as Record<string, unknown>;
+    if (typeof d.exists === "boolean") return !d.exists;
+    if (typeof d.isUnique === "boolean") return d.isUnique;
+    if (typeof d.available === "boolean") return d.available;
+    // Legacy Rust returns { vehicle: true } when duplicate exists
+    if (typeof d.vehicle === "boolean") return !d.vehicle;
+    return true;
   },
-  assignDriver(vehicleId: number, driverId: number | null, driverName?: string | null) {
-    return bffProxy<{ updated: boolean }>(`vehicle/${vehicleId}`, {
-      method: "PUT",
-      body: { driverId, driverName: driverName ?? null },
+  getUnassignedDrivers(query?: ListQuery) {
+    return bffProxy<DriverDto[]>("vehicle/unassign-driver", { query });
+  },
+  getVehicleDrivers(vehicleId: number | string) {
+    return bffProxy<DriverDto[]>(`vehicle/get-driver/${vehicleId}`);
+  },
+  assignDriver(vehicleId: number, driverId: number | null) {
+    return bffProxy<{ updated: boolean }>("vehicle/assign-driver", {
+      method: "POST",
+      body: {
+        vehicleId,
+        driverId: driverId ?? "",
+      },
     });
   },
-  transferOwnership(vehicleId: number, vehicleOwnerId: number, vehicleOwnerName: string) {
-    return bffProxy<{ updated: boolean }>(`vehicle/${vehicleId}`, {
+  toggleContractVehicle(vehicleId: number | string, contractVehicle: boolean) {
+    return bffProxy<{ updated: boolean }>(`vehicle/contract-vehicle/${vehicleId}`, {
       method: "PUT",
-      body: { vehicleOwnerId, vehicleOwnerName },
+      body: { contractVehicle },
+    });
+  },
+  transferOwnership(
+    vehicleId: number,
+    vehicleOwnerId: number,
+    vehicleOwnerName: string,
+    transferFromUser?: number
+  ) {
+    return bffProxy<{ updated: boolean }>("vehicle/transfer-ownership", {
+      method: "PUT",
+      body: {
+        vehicleId,
+        vehicleOwnerId,
+        vehicleOwnerName,
+        transferToUser: vehicleOwnerId,
+        ...(transferFromUser ? { transferFromUser } : {}),
+      },
+    });
+  },
+  shiftVehicleOwner(vehicleId: number | string, payload: Record<string, unknown>) {
+    return bffProxy<{ updated: boolean }>(`vehicle/shift-owner/${vehicleId}`, {
+      method: "POST",
+      body: payload,
     });
   },
   updateVehicleStatus(vehicleId: number, status: string) {
-    return bffProxy<{ updated: boolean }>(`vehicle/${vehicleId}`, {
+    return bffProxy<{ updated: boolean }>(`vehicle/vehicle-status/${vehicleId}`, {
       method: "PUT",
-      body: { status },
+      body: { id: vehicleId, vehicleStatus: status, status },
+    });
+  },
+  vehicleAction(vehicleId: number | string, payload: Record<string, unknown>) {
+    return bffProxy<{ updated?: boolean; message?: string }>(`vehicle/vehicle-action/${vehicleId}`, {
+      method: "POST",
+      body: payload,
     });
   },
 
@@ -92,13 +159,13 @@ export const fleetApi = {
   getVehicleCategory(id: number | string) {
     return bffProxy<VehicleCategory>(`vehicle/vehicle-category/${id}`);
   },
-  createVehicleCategory(payload: Partial<VehicleCategory>) {
+  createVehicleCategory(payload: Partial<VehicleCategory> & Record<string, unknown>) {
     return bffProxy<VehicleCategory>("vehicle/vehicle-categories", {
       method: "POST",
       body: payload,
     });
   },
-  updateVehicleCategory(id: number | string, payload: Partial<VehicleCategory>) {
+  updateVehicleCategory(id: number | string, payload: Partial<VehicleCategory> & Record<string, unknown>) {
     return bffProxy<{ updated: boolean }>(`vehicle/vehicle-category/${id}`, {
       method: "PUT",
       body: payload,
@@ -117,13 +184,13 @@ export const fleetApi = {
   getVehicleType(id: number | string) {
     return bffProxy<VehicleType>(`vehicle/vehicle-types/${id}`);
   },
-  createVehicleType(payload: Partial<VehicleType>) {
+  createVehicleType(payload: Partial<VehicleType> & Record<string, unknown>) {
     return bffProxy<VehicleType>("vehicle/vehicle-types", {
       method: "POST",
       body: payload,
     });
   },
-  updateVehicleType(id: number | string, payload: Partial<VehicleType>) {
+  updateVehicleType(id: number | string, payload: Partial<VehicleType> & Record<string, unknown>) {
     return bffProxy<{ updated: boolean }>(`vehicle/vehicle-types/${id}`, {
       method: "PUT",
       body: payload,
@@ -140,7 +207,7 @@ export const fleetApi = {
     return bffProxy<UnitOption[]>("vehicle/units");
   },
 
-  // Drivers & Owners
+  // Drivers & Owners & TQMS Users
   listDrivers(query?: ListQuery) {
     return bffProxy<DriverDto[]>("users/drivers", { query });
   },
@@ -153,10 +220,22 @@ export const fleetApi = {
   listVehicleOwners(query?: ListQuery) {
     return bffProxy<VehicleOwnerDto[]>("auth/vehicle-owners", { query });
   },
+  listVehicleOwnersV2(query?: ListQuery) {
+    return bffProxy<VehicleOwnerDto[]>("auth/vehicle-owners/v2", { query });
+  },
+  listTqmsUsers(query?: ListQuery) {
+    return bffProxy<unknown[]>("users/tqms-user", { query });
+  },
+  submitTqmsUserAction(payload: Record<string, unknown>) {
+    return bffProxy<{ updated?: boolean; message?: string }>("users/tqms-user", {
+      method: "POST",
+      body: payload,
+    });
+  },
 
   // Trips
   listTrips(query?: ListQuery) {
-    return bffProxy<TripDto[]>("trip", { query });
+    return bffProxy<TripDto[]>("trip/v2", { query });
   },
   listCompletedTrips(query?: ListQuery) {
     return bffProxy<TripDto[]>("trip/completed-trip", { query });
@@ -173,10 +252,13 @@ export const fleetApi = {
   updateTrip(id: number | string, payload: Partial<TripDto> & Record<string, unknown>) {
     return bffProxy<{ updated: boolean }>(`trip/${id}`, { method: "PUT", body: payload });
   },
+  deleteTrip(id: number | string) {
+    return bffProxy<{ deleted: boolean }>(`trip/${id}`, { method: "DELETE" });
+  },
   transitionTripStatus(id: number | string, status: TripDto["status"], remarks?: string) {
     return bffProxy<{ updated: boolean }>(`trip/status/${id}`, {
       method: "POST",
-      body: { status, remarks },
+      body: { status, tripStatus: status, remarks },
     });
   },
 
@@ -184,10 +266,28 @@ export const fleetApi = {
   listShiftRequests(query?: ListQuery) {
     return bffProxy<VehicleShiftRequestDto[]>("trip/vehicle-change-request", { query });
   },
-  updateShiftRequest(id: number | string, status: "APPROVED" | "REJECTED", reason?: string) {
+  getShiftRequest(id: number | string) {
+    return bffProxy<VehicleShiftRequestDto>(`trip/vehicle-change-request/${id}`);
+  },
+  updateShiftRequest(
+    id: number | string,
+    status: "APPROVED" | "REJECTED" | "accepted" | "rejected",
+    reason?: string,
+    vehicleId?: number
+  ) {
     return bffProxy<{ updated: boolean }>(`trip/vehicle-change-request/${id}`, {
       method: "PUT",
-      body: { status, reason },
+      body: {
+        status,
+        ...(reason ? { reason } : {}),
+        ...(vehicleId ? { vehicleId } : {}),
+      },
+    });
+  },
+  shiftTripVehicle(id: number | string, payload: Record<string, unknown>) {
+    return bffProxy<{ updated: boolean }>(`trip/vehicle-shift/${id}`, {
+      method: "PUT",
+      body: payload,
     });
   },
   submitVehicleChangeRequest(
@@ -201,17 +301,34 @@ export const fleetApi = {
       shiftType?: "OWN" | "OTHERS";
     }
   ) {
-    return bffProxy<VehicleShiftRequestDto>(`trip/vehicle-change/${tripId}`, {
-      method: "PUT",
-      body: {
+    if (payload.shiftType === "OWN" && payload.requestedVehicleId) {
+      const shiftBody = {
         tripId,
         tripCode: payload.tripCode,
         currentVehicleNumber: payload.currentVehicleNumber,
-        ...(payload.requestedVehicleId ? { requestedVehicleId: payload.requestedVehicleId } : {}),
+        requestedVehicleId: payload.requestedVehicleId,
+        vehicleId: payload.requestedVehicleId,
         requestedVehicleNumber: payload.requestedVehicleNumber,
         reason: payload.reason,
-        shiftType: payload.shiftType ?? (payload.requestedVehicleId ? "OWN" : "OTHERS"),
-      },
+        shiftType: "OWN",
+      };
+      return bffProxy<VehicleShiftRequestDto>(`trip/vehicle-shift/${tripId}`, {
+        method: "PUT",
+        body: shiftBody,
+      });
+    }
+    const changeBody = {
+      tripId,
+      tripCode: payload.tripCode,
+      currentVehicleNumber: payload.currentVehicleNumber,
+      ...(payload.requestedVehicleId ? { requestedVehicleId: payload.requestedVehicleId } : {}),
+      requestedVehicleNumber: payload.requestedVehicleNumber,
+      reason: payload.reason,
+      shiftType: payload.shiftType ?? "OTHERS",
+    };
+    return bffProxy<VehicleShiftRequestDto>(`trip/vehicle-change/${tripId}`, {
+      method: "PUT",
+      body: changeBody,
     });
   },
 
@@ -227,24 +344,23 @@ export const fleetApi = {
         data: null,
       };
     }
-    const list = unwrapList<unknown>(res.data, ["items", "checkpoints", "data"]).map(
+    const list = unwrapList<unknown>(res.data, ["items", "checkpoints", "allCheckpoints", "data"]).map(
       normalizeCheckpoint
     );
-    const found =
-      list.find((cp) => String(cp.checkpointId) === String(id)) ?? null;
+    const found = list.find((cp) => String(cp.checkpointId) === String(id)) ?? null;
     return {
       success: Boolean(found),
       data: found,
       error: found ? null : { code: "NOT_FOUND", message: "Checkpoint not found" },
     };
   },
-  createCheckpoint(payload: Partial<VirtualCheckpointDto>) {
+  createCheckpoint(payload: Partial<VirtualCheckpointDto> & Record<string, unknown>) {
     return bffProxy<VirtualCheckpointDto>("vehicle/virtual-checkpoint", {
       method: "POST",
       body: payload,
     });
   },
-  updateCheckpoint(id: number | string, payload: Partial<VirtualCheckpointDto>) {
+  updateCheckpoint(id: number | string, payload: Partial<VirtualCheckpointDto> & Record<string, unknown>) {
     return bffProxy<{ updated: boolean }>(`vehicle/virtual-checkpoint/${id}`, {
       method: "PUT",
       body: payload,
@@ -266,11 +382,15 @@ export const fleetApi = {
   getTqmsVehicleDetail(id: number | string) {
     return bffProxy<VehicleDto>(`vehicle/tqms-vehicle/${id}`);
   },
+  getPendingVehicleDetail(id: number | string) {
+    return bffProxy<VehicleDto>(`vehicle/tqms/vehicle/${id}`);
+  },
   submitVehicleApproval(payload: {
     vehicleId: number;
     action: "APPROVE" | "REJECT" | "EDIT_REQUEST";
     reason?: string;
     requestedVehicleNumber?: string;
+    contactNumber?: string;
   }) {
     const mappedApprovalStatus =
       payload.action === "APPROVE"
@@ -279,12 +399,21 @@ export const fleetApi = {
         ? "REJECTED"
         : "EDIT_REQUESTED";
 
-    return bffProxy<{ updated: boolean }>(`vehicle/${payload.vehicleId}`, {
-      method: "PUT",
+    return bffProxy<{ updated: boolean }>("vehicle/vehicle-approval", {
+      method: "POST",
       body: {
+        vehicleId: payload.vehicleId,
+        action: payload.action,
         approvalStatus: mappedApprovalStatus,
-        ...(payload.requestedVehicleNumber ? { vehicleNumber: payload.requestedVehicleNumber } : {}),
-        ...(payload.reason ? { reviewReason: payload.reason } : {}),
+        status: mappedApprovalStatus.toLowerCase(),
+        ...(payload.requestedVehicleNumber
+          ? {
+              vehicleNumber: payload.requestedVehicleNumber,
+              editRequestedNumber: payload.requestedVehicleNumber,
+            }
+          : {}),
+        ...(payload.reason ? { reason: payload.reason, reviewReason: payload.reason } : {}),
+        ...(payload.contactNumber ? { contactNumber: payload.contactNumber } : {}),
       },
     });
   },
@@ -293,7 +422,9 @@ export const fleetApi = {
   listVehicleLocations() {
     return bffProxy<VehicleLocationPoint[]>("vehicle/vehicle-locations");
   },
-  reverseGeocodeBatch(coordinates: ReverseGeocodeRequestItem[]): Promise<ApiEnvelope<ReverseGeocodeResultItem[]>> {
+  reverseGeocodeBatch(
+    coordinates: ReverseGeocodeRequestItem[]
+  ): Promise<ApiEnvelope<ReverseGeocodeResultItem[]>> {
     return bffFetch<ReverseGeocodeResultItem[]>("/api/bff/geo/reverse-batch", {
       method: "POST",
       body: { coordinates },

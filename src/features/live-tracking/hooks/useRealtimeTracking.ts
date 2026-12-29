@@ -5,7 +5,7 @@ import {
   getRealtimeClient,
   type RealtimeConnectionStatus,
 } from "@/core/adapters/realtime/realtimeClient";
-import type { VehicleLocationPoint } from "@/core/contracts/domain";
+import type { GeoCoordinate, VehicleLocationPoint } from "@/core/contracts/domain";
 import type { WsInfoPayload } from "@/core/contracts/realtime";
 import { useAppStore } from "@/core/store/useAppStore";
 import { normalizeVehicleLocation } from "@/features/fleet/api/fleetNormalizers";
@@ -17,10 +17,44 @@ export type TrackingConnectionState = RealtimeConnectionStatus;
 export interface UseRealtimeTrackingOptions {
   initialVehicles?: VehicleLocationPoint[];
   autoFetchSnapshot?: boolean;
+  pollIntervalMs?: number;
+}
+
+export function normalizeRouteCoords(payload: unknown): GeoCoordinate[] {
+  const list = unwrapList<unknown>(payload, ["items", "coords", "points", "data"]);
+  const coords: GeoCoordinate[] = [];
+
+  for (const item of list) {
+    if (Array.isArray(item) && item.length >= 2) {
+      const first = Number(item[0]);
+      const second = Number(item[1]);
+      // Legacy/Rust trip/coords often returns [lng, lat] pairs; Nepal lat is ~26-31, lng is ~80-89
+      if (Number.isFinite(first) && Number.isFinite(second)) {
+        if (first > 60 && second < 45) {
+          coords.push({ lat: second, lng: first });
+        } else {
+          coords.push({ lat: first, lng: second });
+        }
+      }
+    } else if (item && typeof item === "object") {
+      const obj = item as Record<string, unknown>;
+      const lat = Number(obj.lat ?? obj.latitude);
+      const lng = Number(obj.lng ?? obj.lon ?? obj.longitude);
+      if (Number.isFinite(lat) && Number.isFinite(lng)) {
+        coords.push({ lat, lng });
+      }
+    }
+  }
+
+  return coords;
 }
 
 export function useRealtimeTracking(options: UseRealtimeTrackingOptions = {}) {
-  const { initialVehicles, autoFetchSnapshot = true } = options;
+  const {
+    initialVehicles,
+    autoFetchSnapshot = true,
+    pollIntervalMs = 15_000,
+  } = options;
 
   const liveVehiclesMap = useAppStore((s) => s.liveVehicles);
   const setLiveVehiclesList = useAppStore((s) => s.setLiveVehiclesList);
@@ -32,23 +66,32 @@ export function useRealtimeTracking(options: UseRealtimeTrackingOptions = {}) {
   const [connectionState, setConnectionState] = useState<TrackingConnectionState>("idle");
   const [loadingSnapshot, setLoadingSnapshot] = useState<boolean>(false);
   const [lastEventAt, setLastEventAt] = useState<string | null>(null);
+  const [lastPolledAt, setLastPolledAt] = useState<string | null>(null);
   const [driverName, setDriverName] = useState<string>(runtimeConfig.backendDriver);
 
-  const refreshSnapshot = useCallback(async () => {
-    setLoadingSnapshot(true);
-    try {
-      const res = await bffProxy<unknown>("vehicle/vehicle-locations");
-      if (res.success && res.data) {
-        setLiveVehiclesList(
-          unwrapList<unknown>(res.data, ["items", "locations", "data"]).map(
-            normalizeVehicleLocation
-          )
-        );
+  const fetchLocationsSnapshot = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoadingSnapshot(true);
+      try {
+        const res = await bffProxy<unknown>("vehicle/vehicle-locations");
+        if (res.success && res.data) {
+          setLiveVehiclesList(
+            unwrapList<unknown>(res.data, ["items", "locations", "vehicles", "data"]).map(
+              normalizeVehicleLocation
+            )
+          );
+          setLastPolledAt(new Date().toISOString());
+        }
+      } finally {
+        if (!silent) setLoadingSnapshot(false);
       }
-    } finally {
-      setLoadingSnapshot(false);
-    }
-  }, [setLiveVehiclesList]);
+    },
+    [setLiveVehiclesList]
+  );
+
+  const refreshSnapshot = useCallback(async () => {
+    await fetchLocationsSnapshot(false);
+  }, [fetchLocationsSnapshot]);
 
   useEffect(() => {
     let active = true;
@@ -61,17 +104,18 @@ export function useRealtimeTracking(options: UseRealtimeTrackingOptions = {}) {
         const res = await bffProxy<unknown>("vehicle/vehicle-locations");
         if (active && res.success && res.data) {
           setLiveVehiclesList(
-            unwrapList<unknown>(res.data, ["items", "locations", "data"]).map(
+            unwrapList<unknown>(res.data, ["items", "locations", "vehicles", "data"]).map(
               normalizeVehicleLocation
             )
           );
+          setLastPolledAt(new Date().toISOString());
         }
       })();
     }
     return () => {
       active = false;
     };
-  }, [initialVehicles, autoFetchSnapshot, setLiveVehiclesList]);
+  }, [initialVehicles, autoFetchSnapshot, setLiveVehiclesList, fetchLocationsSnapshot]);
 
   useEffect(() => {
     let mounted = true;
@@ -144,6 +188,23 @@ export function useRealtimeTracking(options: UseRealtimeTrackingOptions = {}) {
     };
   }, [runtimeConfig.backendDriver, runtimeConfig.wsUrl, upsertLiveVehicle]);
 
+  // Polling fallback when WebSocket is disconnected or in error state
+  const isPollingFallback =
+    connectionState === "disconnected" || connectionState === "error";
+
+  useEffect(() => {
+    if (!isPollingFallback || pollIntervalMs <= 0) return;
+
+    const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+        return;
+      }
+      void fetchLocationsSnapshot(true);
+    }, pollIntervalMs);
+
+    return () => clearInterval(timer);
+  }, [isPollingFallback, pollIntervalMs, fetchLocationsSnapshot]);
+
   const vehicles = Object.values(liveVehiclesMap);
   const selectedVehicle =
     selectedVehicleId !== null ? liveVehiclesMap[selectedVehicleId] ?? null : null;
@@ -155,8 +216,10 @@ export function useRealtimeTracking(options: UseRealtimeTrackingOptions = {}) {
     selectedVehicleId,
     setSelectedVehicleId,
     connectionState,
+    isPollingFallback,
     loadingSnapshot,
     lastEventAt,
+    lastPolledAt,
     backendDriver: driverName,
     tileUrl: runtimeConfig.tileUrl,
     refreshSnapshot,

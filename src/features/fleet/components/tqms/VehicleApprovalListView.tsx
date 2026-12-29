@@ -5,26 +5,29 @@ import {
   CheckOutlined,
   CloseOutlined,
   EditOutlined,
-  EyeOutlined } from "@ant-design/icons";
-import { Button,
-  Select,
-  Space,
-  Typography,
-} from "antd";
+  EyeOutlined,
+  SwapOutlined,
+} from "@ant-design/icons";
+import { Button, Modal, Select, Space, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useRouter } from "next/navigation";
-import type { VehicleDto } from "@/core/contracts/domain";
+import { hasPermission } from "@/core/auth/rbac";
+import type { VehicleDto, VehicleOwnerDto } from "@/core/contracts/domain";
+import { useAppStore } from "@/core/store/useAppStore";
+import { appMessage as message } from "@/core/theme/feedback";
 import { color } from "@/core/theme/tokens";
+import ConfirmModal from "@/features/shared/components/ConfirmModal";
 import DataTable from "@/features/shared/components/DataTable";
 import FilterDrawer from "@/features/shared/components/FilterDrawer";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
+import { normalizeVehicleOwner } from "@/features/users-roles/normalizers";
 import { unwrapList } from "@/features/users-roles/utils";
 import { fleetApi } from "../../api/fleetApi";
-import { normalizeVehicle } from "../../api/fleetNormalizers";
+import { normalizeVehicle, type NormalizedVehicle } from "../../api/fleetNormalizers";
 import { formatDualDate } from "../../utils/plateNumber";
+import AccessRestrictedCard from "../AccessRestrictedCard";
 import ReviewActionModal, { type ReviewActionKind } from "./ReviewActionModal";
-import { appMessage as message } from "@/core/theme/feedback";
 
 export type ApprovalQueueMode =
   | "tqms-pending"
@@ -44,15 +47,17 @@ const QUEUE_META: Record<
     title: string;
     subtitle: string;
     statusFilter?: VehicleDto["approvalStatus"][];
+    queryParams?: Record<string, string | number | boolean>;
     source: "tqms" | "rejected" | "vehicles";
     detailBasePath: "/pending/vehicle-details" | "/vehicle-details" | "/vehicle/details";
   }
 > = {
   "tqms-pending": {
-    title: "TQMS Pending Vehicles",
+    title: "Pending Vehicles",
     subtitle: "Vehicles awaiting TQMS verification before onboarding",
     statusFilter: ["TQMS_PENDING", "PENDING"],
-    source: "tqms",
+    queryParams: { status: "pending" },
+    source: "vehicles",
     detailBasePath: "/pending/vehicle-details",
   },
   "tqms-all": {
@@ -62,69 +67,91 @@ const QUEUE_META: Record<
     detailBasePath: "/vehicle-details",
   },
   "lodbod-pending": {
-    title: "LODBOD Pending Vehicles",
+    title: "Load Board Pending Vehicles",
     subtitle: "Vehicles synced from TQMS awaiting LODBOD administrative approval",
     statusFilter: ["PENDING", "AWAITING_ADMIN", "TQMS_PENDING"],
-    source: "tqms",
-    detailBasePath: "/pending/vehicle-details",
+    queryParams: { adminApproval: false },
+    source: "vehicles",
+    detailBasePath: "/vehicle/details",
   },
   pending: {
     title: "Pending Vehicles",
     subtitle: "Vehicles awaiting verification and onboarding approval",
     statusFilter: ["PENDING", "TQMS_PENDING", "AWAITING_ADMIN"],
+    queryParams: { status: "pending" },
     source: "tqms",
     detailBasePath: "/pending/vehicle-details",
   },
   rejected: {
-    title: "Rejected Vehicles",
+    title: "Rejected Vehicle List",
     subtitle: "Vehicles rejected during TQMS or platform review",
     statusFilter: ["REJECTED"],
+    queryParams: { status: "rejected" },
     source: "rejected",
-    detailBasePath: "/vehicle-details",
+    detailBasePath: "/vehicle/details",
   },
   declined: {
     title: "Declined Vehicles",
     subtitle: "Vehicles declined by co-owners or verification reviewers",
     statusFilter: ["DECLINED", "REJECTED"],
+    queryParams: { status: "declined" },
     source: "rejected",
-    detailBasePath: "/vehicle-details",
+    detailBasePath: "/vehicle/details",
   },
   "edit-requested": {
-    title: "Edit Requested Vehicles",
+    title: "Edit Requested Vehicle List",
     subtitle: "Vehicles requiring plate number or document corrections",
     statusFilter: ["EDIT_REQUESTED"],
+    queryParams: { status: "edit_requested" },
     source: "vehicles",
-    detailBasePath: "/vehicle-details",
+    detailBasePath: "/vehicle/details",
   },
   approval: {
-    title: "Vehicle Approval Queue",
+    title: "Approval Vehicle List",
     subtitle: "Review and approve pending fleet vehicles",
     statusFilter: ["PENDING", "AWAITING_ADMIN", "TQMS_PENDING"],
+    queryParams: { status: "approval_pending" },
     source: "vehicles",
     detailBasePath: "/vehicle/details",
   },
   "awaiting-approval": {
-    title: "Awaiting Approval Vehicles",
+    title: "Awaiting Approval Vehicle",
     subtitle: "Vehicles pending reviewer approval",
     statusFilter: ["PENDING", "AWAITING_ADMIN", "TQMS_PENDING"],
+    queryParams: { status: "approval_pending" },
     source: "vehicles",
-    detailBasePath: "/vehicle-details",
+    detailBasePath: "/vehicle/details",
   },
   "awaiting-admin-approval": {
     title: "Awaiting Admin Approval Vehicles",
     subtitle: "Vehicles verified by owners and awaiting final admin sign-off",
     statusFilter: ["AWAITING_ADMIN", "PENDING", "TQMS_PENDING"],
+    queryParams: { adminApproval: false },
     source: "vehicles",
-    detailBasePath: "/vehicle-details",
+    detailBasePath: "/vehicle/details",
   },
 };
 
 export function VehicleApprovalListView({ mode }: { mode: ApprovalQueueMode }) {
   const router = useRouter();
+  const userProfile = useAppStore((s) => s.userProfile);
+  const canAccess = hasPermission(userProfile, [
+    "tqms:list_all",
+    "tqms:list",
+    "vehicle:list_all",
+    "vehicle:list",
+    "vehicle:approve",
+  ]);
+  const canReview = hasPermission(userProfile, [
+    "tqms:update",
+    "vehicle:approve",
+    "vehicle:update",
+  ]);
   const meta = QUEUE_META[mode];
 
-  const [vehicles, setVehicles] = useState<VehicleDto[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [vehicles, setVehicles] = useState<NormalizedVehicle[]>([]);
+  const [owners, setOwners] = useState<VehicleOwnerDto[]>([]);
+  const [loading, setLoading] = useState(canAccess);
   const [search, setSearch] = useState("");
   const [plateFilter, setPlateFilter] = useState<string | undefined>(undefined);
   const [appliedPlate, setAppliedPlate] = useState<string | undefined>(undefined);
@@ -133,55 +160,70 @@ export function VehicleApprovalListView({ mode }: { mode: ApprovalQueueMode }) {
   const [reviewState, setReviewState] = useState<{
     open: boolean;
     action: ReviewActionKind;
-    vehicle: VehicleDto | null;
+    vehicle: NormalizedVehicle | null;
   }>({ open: false, action: "APPROVE", vehicle: null });
   const [submitting, setSubmitting] = useState(false);
 
+  const [quickConfirm, setQuickConfirm] = useState<{
+    vehicle: NormalizedVehicle;
+    action: "accepted" | "declined" | "approved";
+    title: string;
+    description: string;
+  } | null>(null);
+
+  const [changeOwnerTarget, setChangeOwnerTarget] = useState<NormalizedVehicle | null>(null);
+  const [newOwnerContact, setNewOwnerContact] = useState<string | undefined>(undefined);
+  const [changingOwner, setChangingOwner] = useState(false);
+
+  const fetchQueueData = useCallback(async () => {
+    const [res, ownRes] = await Promise.all([
+      meta.source === "tqms"
+        ? fleetApi.listTqmsVehicles({ page: 1, limit: 100, ...(meta.queryParams ?? {}) })
+        : meta.source === "rejected"
+        ? fleetApi.listRejectedVehicles({ page: 1, limit: 100, ...(meta.queryParams ?? {}) })
+        : fleetApi.listVehicles({ page: 1, limit: 100, ...(meta.queryParams ?? {}) }),
+      mode === "rejected"
+        ? fleetApi.listVehicleOwnersV2({ page: 1, limit: 100 })
+        : Promise.resolve(null),
+    ]);
+
+    return {
+      vehiclesList:
+        res.success && res.data
+          ? unwrapList<unknown>(res.data, ["items", "vehicles", "data"]).map(
+              normalizeVehicle
+            )
+          : [],
+      ownersList:
+        ownRes && ownRes.success && ownRes.data
+          ? unwrapList<unknown>(ownRes.data, ["vehicleOwners", "data", "items"]).map(
+              normalizeVehicleOwner
+            )
+          : null,
+    };
+  }, [meta.source, meta.queryParams, mode]);
+
   const loadData = useCallback(async () => {
+    if (!canAccess) return;
     setLoading(true);
     try {
-      const res =
-        meta.source === "tqms"
-          ? await fleetApi.listTqmsVehicles({ page: 1, limit: 100 })
-          : meta.source === "rejected"
-          ? await fleetApi.listRejectedVehicles({ page: 1, limit: 100 })
-          : await fleetApi.listVehicles({ page: 1, limit: 100 });
-
-      if (res.success && res.data) {
-        setVehicles(
-          unwrapList<unknown>(res.data, ["items", "vehicles", "data"]).map(
-            normalizeVehicle
-          )
-        );
-      } else {
-        setVehicles([]);
-      }
+      const { vehiclesList, ownersList } = await fetchQueueData();
+      setVehicles(vehiclesList);
+      if (ownersList) setOwners(ownersList);
     } finally {
       setLoading(false);
     }
-  }, [meta.source]);
+  }, [canAccess, fetchQueueData]);
 
   useEffect(() => {
+    if (!canAccess) return;
     let active = true;
     (async () => {
       try {
-        const res =
-          meta.source === "tqms"
-            ? await fleetApi.listTqmsVehicles({ page: 1, limit: 100 })
-            : meta.source === "rejected"
-            ? await fleetApi.listRejectedVehicles({ page: 1, limit: 100 })
-            : await fleetApi.listVehicles({ page: 1, limit: 100 });
-
+        const { vehiclesList, ownersList } = await fetchQueueData();
         if (!active) return;
-        if (res.success && res.data) {
-          setVehicles(
-            unwrapList<unknown>(res.data, ["items", "vehicles", "data"]).map(
-              normalizeVehicle
-            )
-          );
-        } else {
-          setVehicles([]);
-        }
+        setVehicles(vehiclesList);
+        if (ownersList) setOwners(ownersList);
       } finally {
         if (active) setLoading(false);
       }
@@ -189,15 +231,14 @@ export function VehicleApprovalListView({ mode }: { mode: ApprovalQueueMode }) {
     return () => {
       active = false;
     };
-  }, [meta.source]);
+  }, [canAccess, fetchQueueData]);
 
   const filteredData = useMemo(() => {
     const q = search.trim().toLowerCase();
     return vehicles.filter((v) => {
       if (meta.statusFilter && meta.statusFilter.length > 0) {
         if (!meta.statusFilter.includes(v.approvalStatus)) {
-          // For TQMS/Pending queues in mock data, include non-approved items if exact queue has none
-          if (v.approvalStatus === "APPROVED") return false;
+          return false;
         }
       }
       if (appliedPlate && v.plateType !== appliedPlate) return false;
@@ -205,7 +246,8 @@ export function VehicleApprovalListView({ mode }: { mode: ApprovalQueueMode }) {
       return (
         v.vehicleNumber.toLowerCase().includes(q) ||
         (v.vehicleOwnerName ?? "").toLowerCase().includes(q) ||
-        (v.vehicleTypeName ?? "").toLowerCase().includes(q)
+        (v.vehicleTypeName ?? "").toLowerCase().includes(q) ||
+        (v.sthaniyaName ?? "").toLowerCase().includes(q)
       );
     });
   }, [vehicles, meta.statusFilter, appliedPlate, search]);
@@ -242,98 +284,512 @@ export function VehicleApprovalListView({ mode }: { mode: ApprovalQueueMode }) {
     }
   };
 
-  const columns: ColumnsType<VehicleDto> = [
-    {
-      title: "Vehicle Number",
-      dataIndex: "vehicleNumber",
-      key: "vehicleNumber",
-      render: (val: string) => <Typography.Text strong>{val}</Typography.Text>,
-    },
-    {
-      title: "Vehicle Type",
-      dataIndex: "vehicleTypeName",
-      key: "vehicleTypeName",
-      render: (val?: string) => val || "—",
-    },
-    {
-      title: "Plate Type",
-      dataIndex: "plateType",
-      key: "plateType",
-    },
-    {
-      title: "Vehicle Owner",
-      dataIndex: "vehicleOwnerName",
-      key: "vehicleOwnerName",
-      render: (val?: string) => val || "—",
-    },
-    {
-      title: "Approval Status",
-      dataIndex: "approvalStatus",
-      key: "approvalStatus",
-      render: (val: string) => <StatusTag status={val} />,
-    },
-    {
-      title: "Created At",
-      dataIndex: "createdAt",
-      key: "createdAt",
-      render: (val: string) => formatDualDate(val),
-    },
-    {
-      title: "Actions",
-      key: "actions",
-      fixed: "right",
-      width: 280,
-      render: (_, record) => (
-        <Space size={4} wrap>
-          <Button
-            type="link"
-            size="small"
-            icon={<EyeOutlined />}
-            style={{ color: color.PRIMARY, fontWeight: 600 }}
-            onClick={() => router.push(`${meta.detailBasePath}/${record.vehicleId}?review=1`)}
-          >
-            View
-          </Button>
-          {record.approvalStatus !== "APPROVED" && (
+  const handleQuickAction = async () => {
+    if (!quickConfirm) return;
+    setSubmitting(true);
+    try {
+      const contactNumber =
+        quickConfirm.vehicle.vehicleOwnerEntries?.[0]?.contactNumber ?? "";
+      const res = await fleetApi.vehicleAction(quickConfirm.vehicle.vehicleId, {
+        action: quickConfirm.action,
+        contactNumber,
+      });
+      if (res.success) {
+        message.success("Vehicle action completed");
+        setQuickConfirm(null);
+        await loadData();
+      } else {
+        message.error(res.error?.message || "Action failed");
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleConfirmChangeOwner = async () => {
+    if (!changeOwnerTarget || !newOwnerContact) {
+      message.warning("Please select a new owner");
+      return;
+    }
+    setChangingOwner(true);
+    try {
+      const chosenOwner = owners.find((o) => o.contactNumber === newOwnerContact);
+      const prevOwner = changeOwnerTarget.vehicleOwnerEntries?.[0];
+      const res = await fleetApi.shiftVehicleOwner(changeOwnerTarget.vehicleId, {
+        newOwnerContactNumber: newOwnerContact,
+        contactNumber: prevOwner?.contactNumber ?? "",
+        action: "change_owner",
+      });
+      let finalSuccess = res.success;
+      let finalErrMsg = res.error?.message;
+      if (!res.success && chosenOwner) {
+        const transferRes = await fleetApi.transferOwnership(
+          changeOwnerTarget.vehicleId,
+          chosenOwner.vehicleOwnerId,
+          chosenOwner.companyName || chosenOwner.fullName,
+          changeOwnerTarget.vehicleOwnerId
+        );
+        finalSuccess = transferRes.success;
+        finalErrMsg = transferRes.error?.message || finalErrMsg;
+      }
+      if (finalSuccess) {
+        message.success("Vehicle owner updated");
+        setChangeOwnerTarget(null);
+        setNewOwnerContact(undefined);
+        await loadData();
+      } else {
+        message.error(finalErrMsg || "Failed to change vehicle owner");
+      }
+    } finally {
+      setChangingOwner(false);
+    }
+  };
+
+  const renderOwnerName = (r: NormalizedVehicle) => {
+    if (r.vehicleOwnerEntries && r.vehicleOwnerEntries.length > 0) {
+      return r.vehicleOwnerEntries.map((o) => o.ownerName || "—").join(", ");
+    }
+    return r.vehicleOwnerName || "—";
+  };
+
+  const renderOwnerContact = (r: NormalizedVehicle) => {
+    if (r.vehicleOwnerEntries && r.vehicleOwnerEntries.length > 0) {
+      return r.vehicleOwnerEntries.map((o) => o.contactNumber || "—").join(", ");
+    }
+    return "—";
+  };
+
+  const renderSthaniya = (r: NormalizedVehicle) => {
+    if (r.sthaniyaList && r.sthaniyaList.length > 0) {
+      return r.sthaniyaList.join(", ");
+    }
+    return r.sthaniyaName || "—";
+  };
+
+  const columns: ColumnsType<NormalizedVehicle> = useMemo(() => {
+    if (mode === "awaiting-approval" || mode === "lodbod-pending" || mode === "awaiting-admin-approval") {
+      return [
+        {
+          title: "Vehicle Owner",
+          key: "vehicleOwner",
+          render: (_, r) => renderOwnerName(r),
+        },
+        {
+          title: "Contact Number",
+          key: "contactNumber",
+          render: (_, r) => renderOwnerContact(r),
+        },
+        {
+          title: "Sthaniya",
+          key: "sthaniya",
+          render: (_, r) => renderSthaniya(r),
+        },
+        {
+          title: "Vehicle Number",
+          dataIndex: "vehicleNumber",
+          key: "vehicleNumber",
+          render: (val: string) => <Typography.Text strong>{val}</Typography.Text>,
+        },
+        {
+          title: "Vehicle Type",
+          dataIndex: "vehicleTypeName",
+          key: "vehicleTypeName",
+          render: (val?: string) => val || "—",
+        },
+        {
+          title: "Created At",
+          dataIndex: "createdAt",
+          key: "createdAt",
+          render: (val: string) => formatDualDate(val),
+        },
+        {
+          title: "Action",
+          key: "action",
+          fixed: "right",
+          width: 220,
+          render: (_, record) => (
+            <Space size={4}>
+              <Button
+                type="link"
+                size="small"
+                icon={<EyeOutlined />}
+                style={{ color: color.PRIMARY, fontWeight: 600 }}
+                onClick={() => router.push(`${meta.detailBasePath}/${record.vehicleId}?review=1`)}
+              >
+                View
+              </Button>
+              {canReview && mode === "lodbod-pending" && (
+                <Button
+                  type="link"
+                  size="small"
+                  icon={<CheckOutlined />}
+                  style={{ color: color.SUCCESS, fontWeight: 600 }}
+                  onClick={() =>
+                    setQuickConfirm({
+                      vehicle: record,
+                      action: "approved",
+                      title: "Accept Vehicle",
+                      description: `Are you sure you want to accept vehicle ${record.vehicleNumber}?`,
+                    })
+                  }
+                >
+                  Accept
+                </Button>
+              )}
+            </Space>
+          ),
+        },
+      ];
+    }
+
+    if (mode === "edit-requested") {
+      return [
+        {
+          title: "Vehicle Owner",
+          key: "vehicleOwner",
+          render: (_, r) => renderOwnerName(r),
+        },
+        {
+          title: "Contact Number",
+          key: "contactNumber",
+          render: (_, r) => renderOwnerContact(r),
+        },
+        {
+          title: "Previous Vehicle Number",
+          dataIndex: "vehicleNumber",
+          key: "previousVehicleNumber",
+          render: (val: string) => <Typography.Text strong>{val}</Typography.Text>,
+        },
+        {
+          title: "Requested Vehicle Number",
+          key: "requestedVehicleNumber",
+          render: (_, r) =>
+            r.vehicleOwnerEntries?.find((o) => o.editRequestedNumber)?.editRequestedNumber || "—",
+        },
+        {
+          title: "Vehicle Type",
+          dataIndex: "vehicleTypeName",
+          key: "vehicleTypeName",
+          render: (val?: string) => val || "—",
+        },
+        {
+          title: "Plate Type",
+          dataIndex: "plateType",
+          key: "plateType",
+        },
+        {
+          title: "Plate Color",
+          dataIndex: "plateColor",
+          key: "plateColor",
+          render: (val?: string) => val || "—",
+        },
+        {
+          title: "Sthaniya",
+          key: "sthaniya",
+          render: (_, r) => renderSthaniya(r),
+        },
+        {
+          title: "Requested Date",
+          key: "requestDate",
+          render: (_, r) =>
+            formatDualDate(
+              r.vehicleOwnerEntries?.find((o) => o.requestDate)?.requestDate || r.createdAt
+            ),
+        },
+        {
+          title: "Action",
+          key: "action",
+          fixed: "right",
+          width: 240,
+          render: (_, record) => (
+            <Space size={4}>
+              {canReview && (
+                <Button
+                  type="link"
+                  size="small"
+                  icon={<CheckOutlined />}
+                  style={{ color: color.PRIMARY, fontWeight: 600 }}
+                  onClick={() =>
+                    setQuickConfirm({
+                      vehicle: record,
+                      action: "accepted",
+                      title: "Accept Edit Request",
+                      description: "Are you sure you want to accept this request?",
+                    })
+                  }
+                >
+                  Accept
+                </Button>
+              )}
+              <Button
+                type="link"
+                size="small"
+                icon={<EyeOutlined />}
+                style={{ color: color.PRIMARY, fontWeight: 600 }}
+                onClick={() => router.push(`${meta.detailBasePath}/${record.vehicleId}?review=1`)}
+              >
+                View
+              </Button>
+              {canReview && (
+                <Button
+                  type="link"
+                  size="small"
+                  danger
+                  icon={<CloseOutlined />}
+                  onClick={() =>
+                    setQuickConfirm({
+                      vehicle: record,
+                      action: "declined",
+                      title: "Decline Edit Request",
+                      description: "Are you sure you want to decline this request?",
+                    })
+                  }
+                >
+                  Decline
+                </Button>
+              )}
+            </Space>
+          ),
+        },
+      ];
+    }
+
+    if (mode === "rejected") {
+      return [
+        {
+          title: "Vehicle Owner",
+          key: "vehicleOwner",
+          render: (_, r) => renderOwnerName(r),
+        },
+        {
+          title: "Contact Number",
+          key: "contactNumber",
+          render: (_, r) => renderOwnerContact(r),
+        },
+        {
+          title: "Reject Reason",
+          key: "rejectReason",
+          render: (_, r) =>
+            r.vehicleOwnerEntries?.find((o) => o.rejectionReason)?.rejectionReason || "—",
+        },
+        {
+          title: "Vehicle Number",
+          dataIndex: "vehicleNumber",
+          key: "vehicleNumber",
+          render: (val: string) => <Typography.Text strong>{val}</Typography.Text>,
+        },
+        {
+          title: "Vehicle Type",
+          dataIndex: "vehicleTypeName",
+          key: "vehicleTypeName",
+          render: (val?: string) => val || "—",
+        },
+        {
+          title: "Plate Type",
+          dataIndex: "plateType",
+          key: "plateType",
+        },
+        {
+          title: "Plate Color",
+          dataIndex: "plateColor",
+          key: "plateColor",
+          render: (val?: string) => val || "—",
+        },
+        {
+          title: "Sthaniya",
+          key: "sthaniya",
+          render: (_, r) => renderSthaniya(r),
+        },
+        {
+          title: "Action",
+          key: "action",
+          fixed: "right",
+          width: 220,
+          render: (_, record) => (
+            <Space size={4}>
+              <Button
+                type="link"
+                size="small"
+                icon={<EyeOutlined />}
+                style={{ color: color.PRIMARY, fontWeight: 600 }}
+                onClick={() => router.push(`${meta.detailBasePath}/${record.vehicleId}?review=1`)}
+              >
+                View
+              </Button>
+              {canReview && (
+                <Button
+                  type="link"
+                  size="small"
+                  icon={<SwapOutlined />}
+                  onClick={() => setChangeOwnerTarget(record)}
+                >
+                  Change Owner
+                </Button>
+              )}
+            </Space>
+          ),
+        },
+      ];
+    }
+
+    if (mode === "tqms-pending") {
+      return [
+        {
+          title: "TQMS Vehicle ID",
+          dataIndex: "tqmsId",
+          key: "tqmsId",
+          render: (val?: string | number | null, r?: NormalizedVehicle) =>
+            val ?? r?.vehicleId ?? "—",
+        },
+        {
+          title: "Vehicle Number",
+          dataIndex: "vehicleNumber",
+          key: "vehicleNumber",
+          render: (val: string) => <Typography.Text strong>{val}</Typography.Text>,
+        },
+        {
+          title: "Vehicle Type",
+          dataIndex: "vehicleTypeName",
+          key: "vehicleTypeName",
+          render: (val?: string) => val || "—",
+        },
+        {
+          title: "Vehicle Owner",
+          key: "vehicleOwner",
+          render: (_, r) => renderOwnerName(r),
+        },
+        {
+          title: "Contact Number",
+          key: "contactNumber",
+          render: (_, r) => renderOwnerContact(r),
+        },
+        {
+          title: "Sthaniya",
+          key: "sthaniya",
+          render: (_, r) => renderSthaniya(r),
+        },
+        {
+          title: "Action",
+          key: "action",
+          fixed: "right",
+          width: 140,
+          render: (_, record) => (
             <Button
               type="link"
               size="small"
-              icon={<CheckOutlined />}
-              style={{ color: color.SUCCESS, fontWeight: 600 }}
-              onClick={() =>
-                setReviewState({ open: true, action: "APPROVE", vehicle: record })
-              }
+              icon={<EyeOutlined />}
+              style={{ color: color.PRIMARY, fontWeight: 600 }}
+              onClick={() => router.push(`${meta.detailBasePath}/${record.vehicleId}?review=1`)}
             >
-              Approve
+              View
             </Button>
-          )}
-          <Button
-            type="link"
-            size="small"
-            icon={<EditOutlined />}
-            onClick={() =>
-              setReviewState({ open: true, action: "EDIT_REQUEST", vehicle: record })
-            }
-          >
-            Edit Req
-          </Button>
-          {record.approvalStatus !== "REJECTED" && (
+          ),
+        },
+      ];
+    }
+
+    return [
+      {
+        title: "Vehicle Number",
+        dataIndex: "vehicleNumber",
+        key: "vehicleNumber",
+        render: (val: string) => <Typography.Text strong>{val}</Typography.Text>,
+      },
+      {
+        title: "Vehicle Type",
+        dataIndex: "vehicleTypeName",
+        key: "vehicleTypeName",
+        render: (val?: string) => val || "—",
+      },
+      {
+        title: "Plate Type",
+        dataIndex: "plateType",
+        key: "plateType",
+      },
+      {
+        title: "Vehicle Owner",
+        key: "vehicleOwnerName",
+        render: (_, r) => renderOwnerName(r),
+      },
+      {
+        title: "Approval Status",
+        dataIndex: "approvalStatus",
+        key: "approvalStatus",
+        render: (val: string) => <StatusTag status={val} />,
+      },
+      {
+        title: "Created At",
+        dataIndex: "createdAt",
+        key: "createdAt",
+        render: (val: string) => formatDualDate(val),
+      },
+      {
+        title: "Action",
+        key: "actions",
+        fixed: "right",
+        width: 280,
+        render: (_, record) => (
+          <Space size={4} wrap>
             <Button
               type="link"
               size="small"
-              danger
-              icon={<CloseOutlined />}
-              onClick={() =>
-                setReviewState({ open: true, action: "REJECT", vehicle: record })
-              }
+              icon={<EyeOutlined />}
+              style={{ color: color.PRIMARY, fontWeight: 600 }}
+              onClick={() => router.push(`${meta.detailBasePath}/${record.vehicleId}?review=1`)}
             >
-              Reject
+              View
             </Button>
-          )}
-        </Space>
-      ),
-    },
-  ];
+            {canReview && record.approvalStatus !== "APPROVED" && (
+              <Button
+                type="link"
+                size="small"
+                icon={<CheckOutlined />}
+                style={{ color: color.SUCCESS, fontWeight: 600 }}
+                onClick={() =>
+                  setReviewState({ open: true, action: "APPROVE", vehicle: record })
+                }
+              >
+                Approve
+              </Button>
+            )}
+            {canReview && (
+              <Button
+                type="link"
+                size="small"
+                icon={<EditOutlined />}
+                onClick={() =>
+                  setReviewState({ open: true, action: "EDIT_REQUEST", vehicle: record })
+                }
+              >
+                Edit Req
+              </Button>
+            )}
+            {canReview && record.approvalStatus !== "REJECTED" && (
+              <Button
+                type="link"
+                size="small"
+                danger
+                icon={<CloseOutlined />}
+                onClick={() =>
+                  setReviewState({ open: true, action: "REJECT", vehicle: record })
+                }
+              >
+                Reject
+              </Button>
+            )}
+          </Space>
+        ),
+      },
+    ];
+  }, [mode, meta.detailBasePath, router, canReview]);
+
+  if (!canAccess) {
+    return (
+      <AccessRestrictedCard
+        subtitle={`You do not have permission to access ${meta.title}.`}
+      />
+    );
+  }
 
   return (
     <div>
@@ -343,7 +799,7 @@ export function VehicleApprovalListView({ mode }: { mode: ApprovalQueueMode }) {
         breadcrumbs={[{ title: "Dashboard", href: "/" }, { title: meta.title }]}
       />
 
-      <DataTable<VehicleDto>
+      <DataTable<NormalizedVehicle>
         rowKey="vehicleId"
         columns={columns}
         dataSource={filteredData}
@@ -352,7 +808,9 @@ export function VehicleApprovalListView({ mode }: { mode: ApprovalQueueMode }) {
         searchPlaceholder="Search vehicle number, owner, type..."
         onSearchChange={setSearch}
         onOpenFilter={() => setFilterOpen(true)}
+        activeFilterCount={appliedPlate ? 1 : 0}
         onRefresh={() => void loadData()}
+        scrollX={1100}
       />
 
       <FilterDrawer
@@ -395,6 +853,48 @@ export function VehicleApprovalListView({ mode }: { mode: ApprovalQueueMode }) {
         onCancel={() => setReviewState({ open: false, action: "APPROVE", vehicle: null })}
         onSubmit={handleReviewSubmit}
       />
+
+      <ConfirmModal
+        open={Boolean(quickConfirm)}
+        title={quickConfirm?.title || "Confirm"}
+        description={quickConfirm?.description}
+        danger={quickConfirm?.action === "declined"}
+        confirmText="Confirm"
+        loading={submitting}
+        onConfirm={handleQuickAction}
+        onCancel={() => setQuickConfirm(null)}
+      />
+
+      <Modal
+        open={Boolean(changeOwnerTarget)}
+        title="Change Vehicle Owner"
+        onCancel={() => {
+          setChangeOwnerTarget(null);
+          setNewOwnerContact(undefined);
+        }}
+        onOk={() => void handleConfirmChangeOwner()}
+        confirmLoading={changingOwner}
+        okText="Save"
+        cancelText="Cancel"
+        centered
+      >
+        <div style={{ marginTop: 12 }}>
+          <Select
+            showSearch
+            optionFilterProp="label"
+            placeholder="Select a new owner"
+            style={{ width: "100%" }}
+            value={newOwnerContact}
+            onChange={setNewOwnerContact}
+            options={owners
+              .filter((o) => Boolean(o.contactNumber))
+              .map((o) => ({
+                label: `${o.companyName || o.fullName} (${o.contactNumber})`,
+                value: o.contactNumber,
+              }))}
+          />
+        </div>
+      </Modal>
     </div>
   );
 }

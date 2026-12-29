@@ -22,6 +22,11 @@ const ROLE_CASES: RoleLoginCase[] = [
     email: "admin@lodbod.test",
     expectedDashboardText: "Active Shippers",
   },
+  {
+    label: "Staff",
+    email: "staff@lodbod.test",
+    expectedDashboardText: "Recent Dispatch Orders",
+  },
 ];
 
 async function performUiLoginAndMeasure(
@@ -110,7 +115,9 @@ test.describe("Auth, RBAC, and Dashboard initial-render checks", () => {
         roleCase.email
       );
 
-      await expect(page.getByText(roleCase.expectedDashboardText)).toBeVisible();
+      await expect(
+        page.getByText(roleCase.expectedDashboardText, { exact: true })
+      ).toBeVisible();
 
       console.log(
         `[PERF] ${roleCase.label} login + dashboard render: ${loginDurationMs.toFixed(1)}ms`
@@ -128,4 +135,30 @@ test.describe("Auth, RBAC, and Dashboard initial-render checks", () => {
       expect(Buffer.byteLength(sessionCookie!.value, "utf8")).toBeLessThan(200);
     });
   }
+
+  test("Staff fails closed on admin-only routes (/users, /roles, /settings?tab=transactionFee) and BFF audit/report (403)", async ({
+    page,
+    context,
+  }) => {
+    await context.clearCookies();
+    await performUiLoginAndMeasure(page, "staff@lodbod.test");
+
+    await expect(page.getByText("Roles and Permissions")).toHaveCount(0);
+    await expect(page.getByText("Audit Report")).toHaveCount(0);
+
+    for (const restricted of ["/users", "/roles"]) {
+      await page.goto(restricted, { waitUntil: "load" });
+      await expect(page.getByText("Access Restricted")).toBeVisible();
+      await expect(page.locator("table tbody tr")).toHaveCount(0);
+    }
+
+    await page.goto("/settings?tab=transactionFee", { waitUntil: "load" });
+    await expect(page.getByText("Access Restricted")).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Transaction Fee" })).toHaveCount(0);
+
+    const auditRes = await page.request.get("/api/bff/proxy/audit/report");
+    expect(auditRes.status()).toBe(403);
+    const auditJson = await auditRes.json();
+    expect(auditJson.error?.code).toBe("FORBIDDEN");
+  });
 });

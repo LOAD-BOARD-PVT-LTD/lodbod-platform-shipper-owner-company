@@ -6,7 +6,8 @@ import {
   ClockCircleOutlined,
   CreditCardOutlined,
   FileTextOutlined,
-  } from "@ant-design/icons";
+  TagOutlined,
+} from "@ant-design/icons";
 import {
   Alert,
   Button,
@@ -24,7 +25,6 @@ import {
   Typography,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import dayjs from "dayjs";
 import { useRouter } from "next/navigation";
 import { hasPermission } from "@/core/auth/rbac";
 import type {
@@ -35,17 +35,24 @@ import type {
 } from "@/core/contracts/domain";
 import { useAppStore } from "@/core/store/useAppStore";
 import { color } from "@/core/theme/tokens";
+import { appMessage as message } from "@/core/theme/feedback";
 import ConfirmModal from "@/features/shared/components/ConfirmModal";
 import DataTable from "@/features/shared/components/DataTable";
+import EmptyState from "@/features/shared/components/EmptyState";
 import MapCanvas from "@/features/shared/components/MapCanvas";
-import NepaliDateInput from "@/features/shared/components/NepaliDateInput";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
-import { normalizeRequestOrderList } from "./orderUtils";
-import { unwrapList } from "@/features/users-roles/utils";
 import { bffProxy } from "@/features/shared/utils/bffClient";
+import { unwrapList } from "@/features/users-roles/utils";
 import { PAYMENT_PARTNERS, formatNpr } from "./constants";
-import { appMessage as message } from "@/core/theme/feedback";
+import { normalizeRequestOrderList } from "./orderUtils";
+
+interface ProformaInvoicePreview {
+  subTotal?: number;
+  taxAmount?: number;
+  discountAmount?: number;
+  totalAmount?: number;
+}
 
 export function BidComparisonView({ requestId }: { requestId: string }) {
   const router = useRouter();
@@ -62,6 +69,10 @@ export function BidComparisonView({ requestId }: { requestId: string }) {
   const [acceptTarget, setAcceptTarget] = useState<BidItemDto | null>(null);
   const [selectedPartner, setSelectedPartner] = useState<"CONNECT_IPS" | "NEPAL_PAY">("CONNECT_IPS");
   const [promoCode, setPromoCode] = useState("");
+  const [validatingPromo, setValidatingPromo] = useState(false);
+  const [promoDiscount, setPromoDiscount] = useState<number>(0);
+  const [promoValidatedMsg, setPromoValidatedMsg] = useState<string | null>(null);
+  const [proforma, setProforma] = useState<ProformaInvoicePreview | null>(null);
   const [paying, setPaying] = useState(false);
 
   // Digital Contract modal
@@ -71,23 +82,48 @@ export function BidComparisonView({ requestId }: { requestId: string }) {
   // Cancel & Extend Expiry
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelling, setCancelling] = useState(false);
-  const [extendOpen, setExtendOpen] = useState(false);
-  const [newExpiryDate, setNewExpiryDate] = useState<string | null>(
-    dayjs().add(2, "day").format("YYYY-MM-DD")
-  );
   const [extending, setExtending] = useState(false);
 
   const fetchData = useCallback(async () => {
-    const [reqRes, bidsRes, dcRes] = await Promise.all([
+    const [specRes, reqRes, bidsRes, dcByReqRes, dcGlobalRes] = await Promise.all([
+      bffProxy<unknown>(`order/vehicle-specification/${requestId}`),
       bffProxy<BidRequestDto>(`order/bid-request/${requestId}`),
       bffProxy<unknown>("order/bids", { query: { page: 1, limit: 100 } }),
+      bffProxy<unknown>(`order/digital-contract/${requestId}`),
       bffProxy<unknown>("order/digital-contract"),
     ]);
 
     let activeReq: BidRequestDto | null = null;
     if (reqRes.success && reqRes.data) {
       activeReq = reqRes.data;
-    } else {
+    } else if (specRes.success && specRes.data && typeof specRes.data === "object") {
+      const sp = specRes.data as Record<string, unknown>;
+      const rows = normalizeRequestOrderList([sp.orderDetail ?? sp]);
+      const matched = rows[0];
+      if (matched) {
+        activeReq = {
+          bidRequestId: matched.bidRequestId || Number(requestId),
+          orderId: matched.orderId,
+          orderCode: matched.orderNumber !== "N/A" ? matched.orderNumber : matched.needNumber,
+          vehicleSpecificationId: matched.vehicleSpecificationId || Number(requestId),
+          vehicleTypeName: matched.vehicleTypeName,
+          shipperName: matched.createdBy,
+          pickupLocation: matched.pickup,
+          deliveryLocation: matched.drop,
+          pickupDate: matched.pickupDate ?? "",
+          deliveryDate: matched.deliveryDate ?? "",
+          weight: matched.weightValue,
+          unitName: "Ton",
+          offerPrice: matched.bestBidPrice ?? 0,
+          bidCount: matched.noOfBids,
+          status: matched.status as BidRequestDto["status"],
+          expiresAt: matched.expiredAt ?? new Date().toISOString(),
+          createdAt: matched.expiredAt ?? new Date().toISOString(),
+        };
+      }
+    }
+
+    if (!activeReq) {
       const listRes = await bffProxy<unknown>("order/requestandorder", {
         query: { page: 1, limit: 100 },
       });
@@ -100,9 +136,7 @@ export function BidComparisonView({ requestId }: { requestId: string }) {
               r.bidRequestId === num ||
               r.orderId === num ||
               r.vehicleSpecificationId === num
-          ) ??
-          rows[0] ??
-          null;
+          ) ?? null;
         if (matched) {
           activeReq = {
             bidRequestId: matched.bidRequestId,
@@ -134,24 +168,29 @@ export function BidComparisonView({ requestId }: { requestId: string }) {
     }
 
     const num = Number(requestId);
-    const allBids = bidsRes.success
-      ? unwrapList<BidItemDto>(bidsRes.data, ["items", "bids", "data"])
+    const specBids = specRes.success
+      ? unwrapList<BidItemDto>(specRes.data, ["bidRequests", "items", "bids", "data"])
       : [];
+    const allBids =
+      specBids.length > 0
+        ? specBids
+        : bidsRes.success
+        ? unwrapList<BidItemDto>(bidsRes.data, ["items", "bids", "data"])
+        : [];
     const matching = allBids.filter(
       (b) =>
         b.bidRequestId === (activeReq?.bidRequestId ?? num) ||
-        b.orderId === activeReq?.orderId
+        (activeReq?.orderId ? b.orderId === activeReq.orderId : false)
     );
-    const fetchedBids = matching.length > 0 ? matching : allBids;
+    const fetchedBids = specBids.length > 0 ? specBids : matching;
 
-    const dcList = dcRes.success
-      ? unwrapList<DigitalContractDto>(dcRes.data, ["items", "data"])
-      : [];
+    const dcSource = dcByReqRes.success && dcByReqRes.data ? dcByReqRes.data : dcGlobalRes.data;
+    const dcList = dcSource ? unwrapList<DigitalContractDto>(dcSource, ["items", "data"]) : [];
     const fetchedDc =
       dcList.length > 0
         ? dcList[0]
-        : dcRes.success && dcRes.data && !Array.isArray(dcRes.data) && typeof dcRes.data === "object" && "digitalContractId" in dcRes.data
-        ? (dcRes.data as DigitalContractDto)
+        : dcSource && !Array.isArray(dcSource) && typeof dcSource === "object" && "template" in dcSource
+        ? (dcSource as DigitalContractDto)
         : null;
 
     return { activeReq, fetchedOrder, fetchedBids, fetchedDc };
@@ -193,26 +232,85 @@ export function BidComparisonView({ requestId }: { requestId: string }) {
     return Math.min(...bids.map((b) => b.bidAmount));
   }, [bids]);
 
+  const openAcceptModal = async (bid: BidItemDto) => {
+    setAcceptTarget(bid);
+    setPromoCode("");
+    setPromoDiscount(0);
+    setPromoValidatedMsg(null);
+    setProforma(null);
+
+    const invRes = await bffProxy<ProformaInvoicePreview>(
+      `payment/proforma-invoice/${bid.bidRequestId || bid.bidId}`
+    );
+    if (invRes.success && invRes.data) {
+      setProforma(invRes.data);
+    }
+  };
+
+  const handleValidatePromo = async () => {
+    if (!acceptTarget || !promoCode.trim()) return;
+    setValidatingPromo(true);
+    try {
+      const res = await bffProxy<Record<string, unknown>>("promotion/validate-promo-code", {
+        method: "POST",
+        body: {
+          promoCode: promoCode.trim(),
+          amount: acceptTarget.bidAmount,
+          bidRequestId: acceptTarget.bidRequestId || acceptTarget.bidId,
+        },
+      });
+      if (res.success && res.data) {
+        const discount = Number(
+          res.data.discountAmount ?? res.data.discount ?? 0
+        );
+        setPromoDiscount(Number.isFinite(discount) ? discount : 0);
+        setPromoValidatedMsg(
+          discount > 0
+            ? `Promo applied: -${formatNpr(discount)}`
+            : "Promo code validated."
+        );
+        message.success("Promo code applied.");
+      } else {
+        setPromoDiscount(0);
+        setPromoValidatedMsg(null);
+        message.error(res.error?.message ?? "Invalid promo code.");
+      }
+    } finally {
+      setValidatingPromo(false);
+    }
+  };
+
   const handleAcceptAndPay = async () => {
     if (!acceptTarget) return;
     setPaying(true);
     try {
-      const acceptRes = await bffProxy(`order/accept-bid/${acceptTarget.bidId}`, {
+      const targetId = acceptTarget.bidRequestId || acceptTarget.bidId;
+      const acceptRes = await bffProxy(`order/accept-bid/v2/${targetId}`, {
         method: "POST",
-        body: { bidRequestId: acceptTarget.bidRequestId },
+        body: { bidId: acceptTarget.bidId, bidRequestId: targetId },
       });
       if (!acceptRes.success) {
         message.error(acceptRes.error?.message ?? "Failed to accept bid.");
         return;
       }
 
-      const payRes = await bffProxy<{ validationTraceId?: string }>("payment/initiate-payment", {
+      const payableAmount = Math.max(
+        0,
+        (proforma?.totalAmount ?? acceptTarget.bidAmount) - promoDiscount
+      );
+      const payEndpoint =
+        selectedPartner === "NEPAL_PAY" || promoCode.trim()
+          ? "payment/v3"
+          : "payment/v2";
+
+      const payRes = await bffProxy<{ validationTraceId?: string }>(payEndpoint, {
         method: "POST",
         body: {
           paymentType: "TRANSACTION",
           partner: selectedPartner,
-          amount: acceptTarget.bidAmount,
+          amount: payableAmount,
           bidId: acceptTarget.bidId,
+          bidRequestId: targetId,
           orderId: acceptTarget.orderId,
           promoCode: promoCode.trim() || undefined,
         },
@@ -238,8 +336,9 @@ export function BidComparisonView({ requestId }: { requestId: string }) {
   const handleAcknowledgeContract = async () => {
     setAcknowledging(true);
     try {
-      const res = await bffProxy("auth/agree-terms", {
-        method: "POST",
+      const targetId = bidRequest?.bidRequestId || Number(requestId) || 1;
+      const res = await bffProxy(`order/contract-acknowledge/v2/${targetId}`, {
+        method: "PUT",
         body: { digitalContractId: digitalContract?.digitalContractId ?? 1 },
       });
       if (res.success) {
@@ -257,33 +356,49 @@ export function BidComparisonView({ requestId }: { requestId: string }) {
     if (!bidRequest) return;
     setCancelling(true);
     try {
-      const res = await bffProxy(`order/${bidRequest.orderId}`, {
-        method: "PUT",
-        body: { status: "CANCELLED" },
+      const targetSpecId =
+        bidRequest.vehicleSpecificationId || bidRequest.bidRequestId || Number(requestId);
+      const res = await bffProxy("order/bid-request/cancel", {
+        method: "POST",
+        body: {
+          vehicleSpecificationId: targetSpecId,
+          bidRequestId: bidRequest.bidRequestId,
+          orderId: bidRequest.orderId,
+        },
       });
-      if (res.success) {
-        message.success("Bid request cancelled.");
-        setCancelOpen(false);
-        router.push("/orders");
-      } else {
+      if (!res.success && bidRequest.orderId) {
+        const fallback = await bffProxy(`order/cancel/${bidRequest.orderId}`, {
+          method: "PUT",
+          body: { status: "CANCELLED" },
+        });
+        if (!fallback.success) {
+          message.error(fallback.error?.message ?? "Failed to cancel request.");
+          return;
+        }
+      } else if (!res.success) {
         message.error(res.error?.message ?? "Failed to cancel request.");
+        return;
       }
+
+      message.success("Bid request cancelled.");
+      setCancelOpen(false);
+      router.push("/orders");
     } finally {
       setCancelling(false);
     }
   };
 
   const handleExtendExpiry = async () => {
-    if (!bidRequest || !newExpiryDate) return;
     setExtending(true);
     try {
-      const res = await bffProxy(`order/${bidRequest.orderId}`, {
+      const targetId =
+        bidRequest?.vehicleSpecificationId || bidRequest?.bidRequestId || Number(requestId);
+      const res = await bffProxy(`order/extend-expiry-time/${targetId}`, {
         method: "PUT",
-        body: { expiresAt: `${newExpiryDate}T18:00:00Z`, status: "BIDDING" },
+        body: {},
       });
       if (res.success) {
-        message.success(`Expiry extended to ${newExpiryDate}.`);
-        setExtendOpen(false);
+        message.success("Request extended for 1 hour.");
         await loadData();
       } else {
         message.error(res.error?.message ?? "Failed to extend request expiry.");
@@ -298,6 +413,17 @@ export function BidComparisonView({ requestId }: { requestId: string }) {
       <Card style={{ borderRadius: 10 }}>
         <Skeleton active paragraph={{ rows: 7 }} />
       </Card>
+    );
+  }
+
+  if (!bidRequest && bids.length === 0) {
+    return (
+      <EmptyState
+        title="Bid request not found"
+        description={`No bid request record matched ID "${requestId}".`}
+        actionLabel="Back to Requests & Bids"
+        onAction={() => router.push("/orders")}
+      />
     );
   }
 
@@ -374,7 +500,7 @@ export function BidComparisonView({ requestId }: { requestId: string }) {
               size="small"
               type="primary"
               icon={<CreditCardOutlined />}
-              onClick={() => setAcceptTarget(r)}
+              onClick={() => void openAcceptModal(r)}
             >
               Accept & Pay
             </Button>
@@ -383,6 +509,10 @@ export function BidComparisonView({ requestId }: { requestId: string }) {
       ),
     },
   ];
+
+  const finalPayable = acceptTarget
+    ? Math.max(0, (proforma?.totalAmount ?? acceptTarget.bidAmount) - promoDiscount)
+    : 0;
 
   return (
     <div>
@@ -403,7 +533,11 @@ export function BidComparisonView({ requestId }: { requestId: string }) {
             <Button icon={<FileTextOutlined />} onClick={() => setContractOpen(true)}>
               Digital Contract
             </Button>
-            <Button icon={<ClockCircleOutlined />} onClick={() => setExtendOpen(true)}>
+            <Button
+              icon={<ClockCircleOutlined />}
+              loading={extending}
+              onClick={handleExtendExpiry}
+            >
               Extend Expiry
             </Button>
             <Button danger onClick={() => setCancelOpen(true)}>
@@ -564,18 +698,45 @@ export function BidComparisonView({ requestId }: { requestId: string }) {
               <Typography.Text strong style={{ display: "block", marginBottom: 4 }}>
                 Promo Code (Optional)
               </Typography.Text>
-              <Input
-                placeholder="e.g., DASHAIN20 or BIRGUNJ1500"
-                value={promoCode}
-                onChange={(e) => setPromoCode(e.target.value)}
-              />
+              <Space.Compact style={{ width: "100%" }}>
+                <Input
+                  prefix={<TagOutlined />}
+                  placeholder="e.g., DASHAIN20 or BIRGUNJ1500"
+                  value={promoCode}
+                  onChange={(e) => setPromoCode(e.target.value)}
+                />
+                <Button
+                  loading={validatingPromo}
+                  disabled={!promoCode.trim()}
+                  onClick={handleValidatePromo}
+                >
+                  Apply
+                </Button>
+              </Space.Compact>
+              {promoValidatedMsg && (
+                <Typography.Text type="success" style={{ fontSize: 12 }}>
+                  {promoValidatedMsg}
+                </Typography.Text>
+              )}
             </div>
 
             <Divider style={{ margin: "8px 0" }} />
+            {proforma?.taxAmount !== undefined && (
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}>
+                <Typography.Text type="secondary">Tax / VAT</Typography.Text>
+                <Typography.Text>{formatNpr(proforma.taxAmount)}</Typography.Text>
+              </div>
+            )}
+            {promoDiscount > 0 && (
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}>
+                <Typography.Text type="secondary">Promo Discount</Typography.Text>
+                <Typography.Text type="success">-{formatNpr(promoDiscount)}</Typography.Text>
+              </div>
+            )}
             <div style={{ display: "flex", justifyContent: "space-between" }}>
               <Typography.Text>Total Payable</Typography.Text>
               <Typography.Text strong style={{ fontSize: 16, color: color.PRIMARY }}>
-                {formatNpr(acceptTarget.bidAmount)}
+                {formatNpr(finalPayable)}
               </Typography.Text>
             </div>
           </Space>
@@ -598,7 +759,7 @@ export function BidComparisonView({ requestId }: { requestId: string }) {
             loading={acknowledging}
             onClick={handleAcknowledgeContract}
           >
-            Acknowledge Digital Contract
+            Acknowledge
           </Button>,
         ]}
         width={700}
@@ -619,21 +780,6 @@ export function BidComparisonView({ requestId }: { requestId: string }) {
             Standard LODBOD Freight Carriage Terms apply.
           </Typography.Text>
         )}
-      </Modal>
-
-      {/* Extend Expiry Modal */}
-      <Modal
-        open={extendOpen}
-        title="Extend Bid Request Expiry"
-        onCancel={() => setExtendOpen(false)}
-        onOk={handleExtendExpiry}
-        confirmLoading={extending}
-        okText="Extend Expiry"
-      >
-        <Typography.Paragraph>
-          Choose a new expiration date (AD or BS) to keep accepting carrier bids:
-        </Typography.Paragraph>
-        <NepaliDateInput value={newExpiryDate} onChange={(ad) => setNewExpiryDate(ad)} />
       </Modal>
 
       <ConfirmModal

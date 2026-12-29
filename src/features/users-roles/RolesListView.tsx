@@ -1,36 +1,36 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  DeleteOutlined,
-  PlusOutlined,
-  SafetyCertificateOutlined } from "@ant-design/icons";
-import { Button,
-  Space,
-  Tabs,
-  Tag,
-} from "antd";
+import { DeleteOutlined, EyeOutlined, PlusOutlined } from "@ant-design/icons";
+import { Button, Space, Tabs } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { hasPermission, isShipper, isStaff } from "@/core/auth/rbac";
 import type { RoleDto } from "@/core/contracts/domain";
 import { useAppStore } from "@/core/store/useAppStore";
+import { appMessage as message } from "@/core/theme/feedback";
 import ConfirmModal from "@/features/shared/components/ConfirmModal";
 import DataTable from "@/features/shared/components/DataTable";
 import PageHeader from "@/features/shared/components/PageHeader";
 import { bffProxy } from "@/features/shared/utils/bffClient";
 import AccessRestrictedCard from "./AccessRestrictedCard";
 import { unwrapList } from "./utils";
-import { appMessage as message } from "@/core/theme/feedback";
+
+type RoleTabKey = "platform_roles" | "shipper_roles";
 
 export function RolesListView() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const userProfile = useAppStore((s) => s.userProfile);
   const staffOrShipper = isShipper(userProfile) || isStaff(userProfile);
 
-  const [activeTab, setActiveTab] = useState<string>(
-    staffOrShipper ? "shipper_roles" : "platform_roles"
-  );
+  const paramTab = searchParams.get("tab");
+  const activeTab: RoleTabKey = staffOrShipper
+    ? "shipper_roles"
+    : paramTab === "shipper_roles"
+    ? "shipper_roles"
+    : "platform_roles";
+
   const [roles, setRoles] = useState<RoleDto[]>([]);
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
@@ -42,41 +42,52 @@ export function RolesListView() {
   const canList = hasPermission(userProfile, "role:list_all");
   const canCreate = hasPermission(userProfile, "role:create");
   const canDelete = hasPermission(userProfile, "role:delete");
-  const canViewPermissions = hasPermission(userProfile, ["role:detail", "role:update", "role:list_all"]);
+  const canViewPermissions = hasPermission(userProfile, [
+    "role:detail",
+    "role:update",
+    "role:list_all",
+  ]);
 
   const fetchRoles = useCallback(async () => {
     if (!canList) return;
     try {
-      const res = await bffProxy<RoleDto[]>("roles", {
+      const res = await bffProxy<unknown>("roles/created", {
         query: {
           page: 1,
           limit: 100,
+          search: search || undefined,
           staffRole: activeTab === "shipper_roles" ? true : undefined,
         },
       });
       if (res.success && res.data) {
-        setRoles(unwrapList<RoleDto>(res.data, ["roles"]));
+        setRoles(unwrapList<RoleDto>(res.data, ["roles", "data", "items"]));
+      } else {
+        message.error(res.error?.message ?? "Failed to load roles.");
       }
     } finally {
       setLoading(false);
     }
-  }, [canList, activeTab]);
+  }, [canList, activeTab, search]);
 
   useEffect(() => {
-    if (!canList) return;
     void fetchRoles();
-  }, [canList, fetchRoles]);
+  }, [fetchRoles]);
 
   const filteredRoles = useMemo(() => {
     const q = search.trim().toLowerCase();
     return roles.filter((r) => {
-      if (activeTab === "shipper_roles" && !r.roleCode.startsWith("STAFF_") && r.systemDefault === 1) {
+      if (r.systemDefault === 1) return false;
+      if (activeTab === "shipper_roles" && r.roleCode && !r.roleCode.startsWith("STAFF_")) {
+        // In Rust, staffRole=true filters server-side; in mock mode keep STAFF_ or custom shipper roles
+        if (r.roleCode === "PLATFORM_ADMIN") return false;
+      }
+      if (activeTab === "platform_roles" && r.roleCode?.startsWith("STAFF_")) {
         return false;
       }
       if (!q) return true;
       return (
         r.roleName.toLowerCase().includes(q) ||
-        r.roleCode.toLowerCase().includes(q)
+        (r.roleCode ?? "").toLowerCase().includes(q)
       );
     });
   }, [roles, activeTab, search]);
@@ -90,7 +101,7 @@ export function RolesListView() {
         message.success("Role deleted successfully.");
         setRoles((prev) => prev.filter((r) => r.roleId !== deleteTarget.roleId));
       } else {
-        message.error(res.error?.message ?? "Role is associated with active users.");
+        message.error(res.error?.message ?? "The role is still associated with users!");
       }
     } finally {
       setDeleting(false);
@@ -102,54 +113,33 @@ export function RolesListView() {
     {
       title: "S.N.",
       key: "sn",
-      width: 65,
+      width: 75,
       render: (_, __, idx) => (page - 1) * pageSize + idx + 1,
     },
     {
-      title: "Role Name",
+      title: "Roles",
       dataIndex: "roleName",
       key: "roleName",
-      render: (name: string, r) => (
-        <Space>
-          <span style={{ fontWeight: 600 }}>{name}</span>
-          {r.systemDefault === 1 && <Tag color="blue">System</Tag>}
-        </Space>
-      ),
-    },
-    {
-      title: "Role Code",
-      dataIndex: "roleCode",
-      key: "roleCode",
-      render: (code: string) => <Tag>{code}</Tag>,
-    },
-    {
-      title: "Permissions",
-      key: "permCount",
-      render: (_, r) => `${r.permissions?.length ?? 0} permissions`,
-    },
-    {
-      title: "Users",
-      dataIndex: "userCount",
-      key: "userCount",
-      render: (c?: number) => c ?? 0,
+      render: (name: string) => <span style={{ fontWeight: 600 }}>{name}</span>,
     },
     {
       title: "Action",
       key: "action",
-      width: 220,
+      width: 190,
       render: (_, r) => (
-        <Space>
+        <Space size={4}>
           {canViewPermissions && (
             <Button
-              type="link"
+              type="text"
               size="small"
-              icon={<SafetyCertificateOutlined />}
+              icon={<EyeOutlined />}
+              style={{ color: "#F37847", fontWeight: 600 }}
               onClick={() => router.push(`/roles/permissions/${r.roleId}`)}
             >
-              Permissions
+              View
             </Button>
           )}
-          {canDelete && r.systemDefault === 0 && (
+          {canDelete && (
             <Button
               type="text"
               danger
@@ -166,9 +156,7 @@ export function RolesListView() {
   ];
 
   const tabItems = [
-    ...(!staffOrShipper
-      ? [{ key: "platform_roles", label: "Platform Roles" }]
-      : []),
+    ...(!staffOrShipper ? [{ key: "platform_roles", label: "Platform Roles" }] : []),
     { key: "shipper_roles", label: "Shipper Roles" },
   ];
 
@@ -181,9 +169,9 @@ export function RolesListView() {
   return (
     <div>
       <PageHeader
-        title="Roles & Permissions"
+        title="Roles"
         subtitle="Create custom roles and manage granular RBAC permission matrices"
-        breadcrumbs={[{ title: "Dashboard", href: "/" }, { title: "Roles & Permissions" }]}
+        breadcrumbs={[{ title: "Dashboard", href: "/" }, { title: "Roles" }]}
         extra={
           canCreate && (
             <Button
@@ -191,7 +179,7 @@ export function RolesListView() {
               icon={<PlusOutlined />}
               onClick={() => router.push("/roles/create")}
             >
-              Create New Role
+              + Create New Roles
             </Button>
           )
         }
@@ -200,8 +188,11 @@ export function RolesListView() {
       <Tabs
         activeKey={activeTab}
         onChange={(k) => {
-          setActiveTab(k);
+          const next = k as RoleTabKey;
+          setLoading(true);
           setPage(1);
+          setSearch("");
+          router.replace(`/roles?tab=${next}`);
         }}
         items={tabItems}
       />
@@ -224,7 +215,10 @@ export function RolesListView() {
           setSearch(val);
           setPage(1);
         }}
-        onRefresh={() => void fetchRoles()}
+        onRefresh={() => {
+          setLoading(true);
+          void fetchRoles();
+        }}
       />
 
       <ConfirmModal

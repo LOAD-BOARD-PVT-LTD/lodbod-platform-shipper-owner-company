@@ -1,33 +1,29 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import {
-  PlusOutlined,
-  UndoOutlined } from "@ant-design/icons";
+import { EyeOutlined, PlusOutlined, UndoOutlined } from "@ant-design/icons";
 import {
   Button,
   Card,
   Col,
+  Descriptions,
   Form,
   Input,
   InputNumber,
   Modal,
   Radio,
   Row,
-  Space,
   Statistic,
   Tag,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useRouter } from "next/navigation";
-import type { PaymentTransactionDto } from "@/core/contracts/domain";
 import { useAppStore } from "@/core/store/useAppStore";
+import { appMessage as message } from "@/core/theme/feedback";
 import DataTable from "@/features/shared/components/DataTable";
 import PageHeader from "@/features/shared/components/PageHeader";
-import StatusTag from "@/features/shared/components/StatusTag";
 import { bffProxy } from "@/features/shared/utils/bffClient";
 import { formatDateTime, unwrapList } from "@/features/users-roles/utils";
-import { appMessage as message } from "@/core/theme/feedback";
 
 interface PointLedgerRow {
   pointTransactionId: number;
@@ -35,46 +31,89 @@ interface PointLedgerRow {
   pointValue: number;
   updatedPointValue: number;
   transactionType: "purchased" | "deduct" | "refund";
-  paymentMethod?: string;
-  transactionId: string;
+  remarks: string;
+  invoiceNumber: string;
   createdAt: string;
 }
 
 export function PointReportView() {
   const router = useRouter();
   const userProfile = useAppStore((s) => s.userProfile);
+  const userId = userProfile?.user?.userId ?? 1;
   const currentBalance = userProfile?.user?.points ?? 1250;
 
   const [rows, setRows] = useState<PointLedgerRow[]>([]);
+  const [refundablePoints, setRefundablePoints] = useState<number>(currentBalance);
   const [loading, setLoading] = useState(true);
   const [purchaseOpen, setPurchaseOpen] = useState(false);
   const [refundOpen, setRefundOpen] = useState(false);
+  const [invoiceTarget, setInvoiceTarget] = useState<PointLedgerRow | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [purchaseForm] = Form.useForm();
   const [refundForm] = Form.useForm();
 
   const fetchPoints = useCallback(async () => {
     try {
-      const res = await bffProxy<PaymentTransactionDto[]>("payment/point-transaction");
-      if (res.success && res.data) {
-        const list = unwrapList<PaymentTransactionDto>(res.data, ["pointTransactions", "payments"]);
+      const [pointRes, refundableRes] = await Promise.all([
+        bffProxy<unknown>(`payment/point/${userId}`),
+        bffProxy<Record<string, unknown>>("payment/refundable-point"),
+      ]);
+      if (refundableRes.success && refundableRes.data) {
+        const refPts = Number(
+          refundableRes.data.refundablePoints ??
+            refundableRes.data.points ??
+            currentBalance
+        );
+        if (Number.isFinite(refPts) && refPts >= 0) {
+          setRefundablePoints(refPts);
+        }
+      }
+      if (pointRes.success && pointRes.data) {
+        const list = unwrapList<unknown>(pointRes.data, [
+          "pointTransactions",
+          "payments",
+          "items",
+          "data",
+        ]);
         setRows(
-          list.map((p, idx) => ({
-            pointTransactionId: p.paymentId ?? idx + 1,
-            amount: p.totalAmount ?? p.amount,
-            pointValue: Math.round((p.amount ?? 1000) / 10),
-            updatedPointValue: currentBalance - idx * 50,
-            transactionType: p.paymentType === "POINT_PURCHASE" ? "purchased" : "deduct",
-            paymentMethod: p.partner,
-            transactionId: p.txnId ?? p.validationTraceId,
-            createdAt: p.createdAt,
-          }))
+          list.map((raw, idx) => {
+            const p = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+            const rawType = String(p.transactionType ?? "purchased").toLowerCase();
+            const transactionType: PointLedgerRow["transactionType"] =
+              rawType === "deduct"
+                ? "deduct"
+                : rawType === "refund"
+                ? "refund"
+                : "purchased";
+            const amount = Number(p.totalAmount ?? p.amount ?? 0);
+            const pointValue = Number(p.pointValue ?? Math.round(amount / 10));
+            return {
+              pointTransactionId: Number(p.pointTransactionId ?? p.id ?? idx + 1),
+              amount,
+              pointValue,
+              updatedPointValue: Number(
+                p.updatedPointValue ?? p.updatedValue ?? currentBalance - idx * 50
+              ),
+              transactionType,
+              remarks:
+                String(
+                  p.remarks ??
+                    `${transactionType.toUpperCase()} (${String(p.paymentMethod ?? p.pointUsage ?? "WALLET")})`
+                ),
+              invoiceNumber: String(
+                p.invoiceNumber ?? p.transactionId ?? p.validationTraceId ?? `INV-PT-${idx + 1}`
+              ),
+              createdAt: String(
+                p.transactionDate ?? p.createdAt ?? p.created_at ?? new Date().toISOString()
+              ),
+            };
+          })
         );
       }
     } finally {
       setLoading(false);
     }
-  }, [currentBalance]);
+  }, [userId, currentBalance]);
 
   useEffect(() => {
     void fetchPoints();
@@ -107,15 +146,20 @@ export function PointReportView() {
   const handleRefund = async (vals: { points: number; reason: string }) => {
     setSubmitting(true);
     try {
-      const entityId = userProfile?.user?.userId ?? 1;
-      const res = await bffProxy(`payment/point-refund-request/${entityId}`, {
+      const res = await bffProxy("payment/refund-request", {
         method: "POST",
-        body: vals,
+        body: {
+          userId,
+          points: vals.points,
+          amount: vals.points * 10,
+          reason: vals.reason,
+        },
       });
       if (res.success) {
         message.success("Point refund request submitted for admin review.");
         setRefundOpen(false);
         refundForm.resetFields();
+        void fetchPoints();
       } else {
         message.error(res.error?.message ?? "Failed to submit refund request.");
       }
@@ -126,51 +170,48 @@ export function PointReportView() {
 
   const columns: ColumnsType<PointLedgerRow> = [
     {
-      title: "S.N.",
-      key: "sn",
-      width: 65,
-      render: (_, __, idx) => idx + 1,
-    },
-    {
-      title: "Amount (NPR)",
+      title: "Amount",
       dataIndex: "amount",
       key: "amount",
       render: (amt: number, r) => (
-        <span style={{ color: r.transactionType === "deduct" ? "#dd283d" : "#1a9c46", fontWeight: 600 }}>
+        <span
+          style={{
+            color:
+              r.transactionType === "deduct"
+                ? "#B42318"
+                : r.transactionType === "refund"
+                ? "#0159B7"
+                : "#027A48",
+            fontWeight: 600,
+          }}
+        >
           NPR {amt.toLocaleString()}
         </span>
       ),
     },
     {
-      title: "Points",
+      title: "Point Value",
       dataIndex: "pointValue",
       key: "pointValue",
       render: (pts: number, r) => (
-        <Tag color={r.transactionType === "deduct" ? "error" : "success"}>
+        <Tag
+          color={
+            r.transactionType === "deduct"
+              ? "error"
+              : r.transactionType === "refund"
+              ? "blue"
+              : "success"
+          }
+        >
           {r.transactionType === "deduct" ? `-${pts}` : `+${pts}`} pts
         </Tag>
       ),
     },
     {
-      title: "Updated Balance",
+      title: "Updated Value",
       dataIndex: "updatedPointValue",
       key: "updatedPointValue",
       render: (val: number) => `${val.toLocaleString()} pts`,
-    },
-    {
-      title: "Transaction ID",
-      dataIndex: "transactionId",
-      key: "transactionId",
-    },
-    {
-      title: "Type / Method",
-      key: "type",
-      render: (_, r) => (
-        <Space>
-          <StatusTag status={r.transactionType === "purchased" ? "COMPLETED" : "PENDING"} />
-          <span>{r.paymentMethod ?? "WALLET"}</span>
-        </Space>
-      ),
     },
     {
       title: "Transaction Date",
@@ -178,27 +219,51 @@ export function PointReportView() {
       key: "createdAt",
       render: (d: string) => formatDateTime(d),
     },
+    {
+      title: "Remarks",
+      dataIndex: "remarks",
+      key: "remarks",
+    },
+    {
+      title: "Invoice",
+      key: "invoice",
+      width: 110,
+      render: (_, r) => (
+        <Button
+          type="link"
+          size="small"
+          icon={<EyeOutlined />}
+          onClick={() => setInvoiceTarget(r)}
+        >
+          View
+        </Button>
+      ),
+    },
   ];
 
   return (
     <div>
       <PageHeader
-        title="Points & Wallet Ledger"
-        subtitle="Purchase LODBOD points, view deductions, or request point refunds"
+        title="Points"
+        subtitle="Add, list and manage your points"
         breadcrumbs={[{ title: "Dashboard", href: "/" }, { title: "Point Report" }]}
         extra={
-          <Space>
-            <Button icon={<UndoOutlined />} onClick={() => setRefundOpen(true)}>
-              Refund Points
-            </Button>
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              onClick={() => setPurchaseOpen(true)}
-            >
-              Purchase Points
-            </Button>
-          </Space>
+          <Row gutter={8}>
+            <Col>
+              <Button icon={<UndoOutlined />} onClick={() => setRefundOpen(true)}>
+                Refund Points
+              </Button>
+            </Col>
+            <Col>
+              <Button
+                type="primary"
+                icon={<PlusOutlined />}
+                onClick={() => setPurchaseOpen(true)}
+              >
+                Purchase Points
+              </Button>
+            </Col>
+          </Row>
         }
       />
 
@@ -211,15 +276,19 @@ export function PointReportView() {
         <Col xs={24} sm={8}>
           <Card size="small" style={{ borderRadius: 10 }}>
             <Statistic
-              title="Equivalent Credit Value"
-              value={currentBalance * 10}
-              prefix="NPR"
+              title="Refundable Points"
+              value={refundablePoints}
+              suffix="pts"
             />
           </Card>
         </Col>
         <Col xs={24} sm={8}>
           <Card size="small" style={{ borderRadius: 10 }}>
-            <Statistic title="Ledger Entries" value={rows.length} />
+            <Statistic
+              title="Equivalent Credit Value"
+              value={currentBalance * 10}
+              prefix="NPR"
+            />
           </Card>
         </Col>
       </Row>
@@ -229,8 +298,43 @@ export function PointReportView() {
         columns={columns}
         dataSource={rows}
         loading={loading}
-        onRefresh={() => void fetchPoints()}
+        onRefresh={() => {
+          setLoading(true);
+          void fetchPoints();
+        }}
       />
+
+      <Modal
+        open={Boolean(invoiceTarget)}
+        title={`Point Invoice — ${invoiceTarget?.invoiceNumber ?? ""}`}
+        onCancel={() => setInvoiceTarget(null)}
+        footer={[
+          <Button key="close" type="primary" onClick={() => setInvoiceTarget(null)}>
+            Close
+          </Button>,
+        ]}
+      >
+        {invoiceTarget && (
+          <Descriptions bordered column={1} size="small">
+            <Descriptions.Item label="Invoice Number">
+              {invoiceTarget.invoiceNumber}
+            </Descriptions.Item>
+            <Descriptions.Item label="Amount">
+              NPR {invoiceTarget.amount.toLocaleString()}
+            </Descriptions.Item>
+            <Descriptions.Item label="Point Value">
+              {invoiceTarget.pointValue} pts
+            </Descriptions.Item>
+            <Descriptions.Item label="Updated Balance">
+              {invoiceTarget.updatedPointValue} pts
+            </Descriptions.Item>
+            <Descriptions.Item label="Remarks">{invoiceTarget.remarks}</Descriptions.Item>
+            <Descriptions.Item label="Transaction Date">
+              {formatDateTime(invoiceTarget.createdAt)}
+            </Descriptions.Item>
+          </Descriptions>
+        )}
+      </Modal>
 
       <Modal
         open={purchaseOpen}
@@ -271,15 +375,15 @@ export function PointReportView() {
         <Form
           form={refundForm}
           layout="vertical"
-          initialValues={{ points: 100 }}
+          initialValues={{ points: Math.min(100, Math.max(10, refundablePoints)) }}
           onFinish={(v) => void handleRefund(v)}
         >
           <Form.Item
             name="points"
             label="Points to Refund"
-            rules={[{ required: true, type: "number", min: 10, max: currentBalance }]}
+            rules={[{ required: true, type: "number", min: 10, max: Math.max(10, refundablePoints) }]}
           >
-            <InputNumber min={10} max={currentBalance} style={{ width: "100%" }} />
+            <InputNumber min={10} max={Math.max(10, refundablePoints)} style={{ width: "100%" }} />
           </Form.Item>
           <Form.Item
             name="reason"

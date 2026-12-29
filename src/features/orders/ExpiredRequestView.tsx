@@ -1,61 +1,87 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import {
-  ClockCircleOutlined,
-  RedoOutlined } from "@ant-design/icons";
+import { ClockCircleOutlined, RedoOutlined } from "@ant-design/icons";
 import {
   Alert,
   Button,
   Card,
   Descriptions,
-  Modal,
   Skeleton,
   Space,
   Tag,
   Typography,
 } from "antd";
-import dayjs from "dayjs";
 import { useRouter } from "next/navigation";
 import type { BidItemDto, BidRequestDto } from "@/core/contracts/domain";
 import { color } from "@/core/theme/tokens";
+import { appMessage as message } from "@/core/theme/feedback";
 import DataTable from "@/features/shared/components/DataTable";
-import NepaliDateInput from "@/features/shared/components/NepaliDateInput";
+import EmptyState from "@/features/shared/components/EmptyState";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
-import { unwrapList } from "@/features/users-roles/utils";
 import { bffProxy } from "@/features/shared/utils/bffClient";
-import { normalizeRequestOrderList } from "./orderUtils";
+import { unwrapList } from "@/features/users-roles/utils";
 import { formatNpr } from "./constants";
-import { appMessage as message } from "@/core/theme/feedback";
+import { normalizeRequestOrderList } from "./orderUtils";
 
 export function ExpiredRequestView({ id }: { id: string }) {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [bidRequest, setBidRequest] = useState<BidRequestDto | null>(null);
   const [bids, setBids] = useState<BidItemDto[]>([]);
-
-  const [extendOpen, setExtendOpen] = useState(false);
-  const [newExpiryDate, setNewExpiryDate] = useState<string | null>(
-    dayjs().add(3, "day").format("YYYY-MM-DD")
-  );
   const [extending, setExtending] = useState(false);
 
   const fetchExpired = useCallback(async () => {
-    const [reqRes, bidsRes] = await Promise.all([
+    const [specRes, reqRes, bidsRes] = await Promise.all([
+      bffProxy<unknown>(`order/vehicle-specification/${id}`),
       bffProxy<BidRequestDto>(`order/bid-request/${id}`),
       bffProxy<unknown>("order/bids", { query: { page: 1, limit: 100 } }),
     ]);
     let req: BidRequestDto | null = null;
     if (reqRes.success && reqRes.data) {
       req = reqRes.data;
-    } else {
+    } else if (specRes.success && specRes.data && typeof specRes.data === "object") {
+      const sp = specRes.data as Record<string, unknown>;
+      const rows = normalizeRequestOrderList([sp.orderDetail ?? sp]);
+      const matched = rows[0];
+      if (matched) {
+        req = {
+          bidRequestId: matched.bidRequestId || Number(id),
+          orderId: matched.orderId,
+          orderCode: matched.orderNumber !== "N/A" ? matched.orderNumber : matched.needNumber,
+          vehicleSpecificationId: matched.vehicleSpecificationId || Number(id),
+          vehicleTypeName: matched.vehicleTypeName,
+          shipperName: matched.createdBy,
+          pickupLocation: matched.pickup,
+          deliveryLocation: matched.drop,
+          pickupDate: matched.pickupDate ?? "",
+          deliveryDate: matched.deliveryDate ?? "",
+          weight: matched.weightValue,
+          unitName: "Ton",
+          offerPrice: matched.bestBidPrice ?? 0,
+          bidCount: matched.noOfBids,
+          status: "EXPIRED",
+          expiresAt: matched.expiredAt ?? new Date().toISOString(),
+          createdAt: matched.expiredAt ?? new Date().toISOString(),
+        };
+      }
+    }
+
+    if (!req) {
       const listRes = await bffProxy<unknown>("order/requestandorder", {
         query: { page: 1, limit: 50 },
       });
       if (listRes.success && listRes.data) {
+        const num = Number(id);
         const rows = normalizeRequestOrderList(listRes.data);
-        const matched = rows[0] ?? null;
+        const matched =
+          rows.find(
+            (r) =>
+              r.vehicleSpecificationId === num ||
+              r.bidRequestId === num ||
+              r.orderId === num
+          ) ?? null;
         if (matched) {
           req = {
             bidRequestId: matched.bidRequestId,
@@ -79,11 +105,21 @@ export function ExpiredRequestView({ id }: { id: string }) {
         }
       }
     }
+
+    const num = Number(id);
+    const specBids = specRes.success
+      ? unwrapList<BidItemDto>(specRes.data, ["bidRequests", "items", "bids", "data"])
+      : [];
+    const fallbackBids = bidsRes.success
+      ? unwrapList<BidItemDto>(bidsRes.data, ["items", "bids", "data"]).filter(
+          (b) =>
+            b.bidRequestId === (req?.bidRequestId ?? num) ||
+            (req?.orderId ? b.orderId === req.orderId : false)
+        )
+      : [];
     return {
       req,
-      bids: bidsRes.success
-        ? unwrapList<BidItemDto>(bidsRes.data, ["items", "bids", "data"])
-        : [],
+      bids: specBids.length > 0 ? specBids : fallbackBids,
     };
   }, [id]);
 
@@ -115,22 +151,15 @@ export function ExpiredRequestView({ id }: { id: string }) {
   }, [fetchExpired]);
 
   const handleExtendExpiry = async () => {
-    if (!newExpiryDate) {
-      message.error("Please select a new expiry date.");
-      return;
-    }
     setExtending(true);
     try {
-      const res = await bffProxy(`order/${bidRequest?.orderId ?? id}`, {
+      const targetId = bidRequest?.vehicleSpecificationId || Number(id);
+      const res = await bffProxy(`order/extend-expiry-time/${targetId}`, {
         method: "PUT",
-        body: {
-          status: "BIDDING",
-          expiresAt: `${newExpiryDate}T18:00:00Z`,
-        },
+        body: {},
       });
       if (res.success) {
-        message.success(`Request expiry extended to ${newExpiryDate} and reopened for bidding.`);
-        setExtendOpen(false);
+        message.success("Request extended for 1 hour and reopened for bidding.");
         await loadData();
       } else {
         message.error(res.error?.message ?? "Failed to extend request expiry.");
@@ -145,6 +174,17 @@ export function ExpiredRequestView({ id }: { id: string }) {
       <Card style={{ borderRadius: 10 }}>
         <Skeleton active paragraph={{ rows: 6 }} />
       </Card>
+    );
+  }
+
+  if (!bidRequest && bids.length === 0) {
+    return (
+      <EmptyState
+        title="Expired request not found"
+        description={`No expired request record matched ID "${id}".`}
+        actionLabel="Back to Requests & Bids"
+        onAction={() => router.push("/orders")}
+      />
     );
   }
 
@@ -173,9 +213,10 @@ export function ExpiredRequestView({ id }: { id: string }) {
             <Button
               type="primary"
               icon={<ClockCircleOutlined />}
-              onClick={() => setExtendOpen(true)}
+              loading={extending}
+              onClick={handleExtendExpiry}
             >
-              Extend Expiry
+              Re-Process / Extend Expiry
             </Button>
           </Space>
         }
@@ -186,7 +227,7 @@ export function ExpiredRequestView({ id }: { id: string }) {
         showIcon
         style={{ marginBottom: 16 }}
         message="This bidding window has expired"
-        description="Extend the expiry date to reopen bidding for carriers, or clone this request as a new order."
+        description="Re-process to extend the expiry window, or clone this request as a new order."
       />
 
       {bidRequest && (
@@ -233,20 +274,6 @@ export function ExpiredRequestView({ id }: { id: string }) {
           { title: "Status", render: () => <StatusTag status="EXPIRED" /> },
         ]}
       />
-
-      <Modal
-        open={extendOpen}
-        title="Extend Bid Request Expiry"
-        onCancel={() => setExtendOpen(false)}
-        onOk={handleExtendExpiry}
-        confirmLoading={extending}
-        okText="Reopen & Extend"
-      >
-        <Typography.Paragraph>
-          Select a new expiry date (AD or BS) to reopen this freight request:
-        </Typography.Paragraph>
-        <NepaliDateInput value={newExpiryDate} onChange={(ad) => setNewExpiryDate(ad)} />
-      </Modal>
     </div>
   );
 }

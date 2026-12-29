@@ -7,7 +7,7 @@ import {
   ClockCircleOutlined,
   CloseCircleOutlined,
   RedoOutlined,
-  } from "@ant-design/icons";
+} from "@ant-design/icons";
 import {
   Button,
   Card,
@@ -24,20 +24,137 @@ import {
   Typography,
 } from "antd";
 import { useRouter } from "next/navigation";
-import type { BidItemDto, OrderDto, OrderVehicleSpecificationDto } from "@/core/contracts/domain";
+import type {
+  BidItemDto,
+  OrderDto,
+  OrderVehicleSpecificationDto,
+} from "@/core/contracts/domain";
 import { color } from "@/core/theme/tokens";
+import { appMessage as message } from "@/core/theme/feedback";
 import EmptyState from "@/features/shared/components/EmptyState";
 import MapCanvas from "@/features/shared/components/MapCanvas";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
-import { unwrapList } from "@/features/users-roles/utils";
 import { bffProxy } from "@/features/shared/utils/bffClient";
+import { unwrapList } from "@/features/users-roles/utils";
 import { formatNpr } from "./constants";
-import { appMessage as message } from "@/core/theme/feedback";
 
 export interface OrderDetailViewProps {
   orderId: string;
   orderType?: string;
+}
+
+function asObj(v: unknown): Record<string, unknown> | null {
+  return v && typeof v === "object" && !Array.isArray(v)
+    ? (v as Record<string, unknown>)
+    : null;
+}
+
+function normalizeOrderDetail(raw: unknown, fallbackId: string): OrderDto | null {
+  const obj = asObj(raw);
+  if (!obj) return null;
+
+  // Already normalized OrderDto
+  if (obj.pickup && obj.delivery && Array.isArray(obj.shipmentMaterials)) {
+    return obj as unknown as OrderDto;
+  }
+
+  const shipment = asObj(obj.__shipment__ ?? obj.shipmentDetail);
+  const specArr = Array.isArray(obj.vehicleSpecification)
+    ? obj.vehicleSpecification
+    : Array.isArray(obj.vehicleSpecifications)
+    ? obj.vehicleSpecifications
+    : [];
+  const firstSpec = asObj(specArr[0]);
+  const locSpecs = Array.isArray(firstSpec?.locationSpecification)
+    ? firstSpec.locationSpecification
+    : [];
+  const firstLoc = asObj(locSpecs[0]);
+  const pLoc = Array.isArray(firstLoc?.pickupLocation)
+    ? asObj(firstLoc.pickupLocation[0])
+    : null;
+  const dLoc = Array.isArray(firstLoc?.deliveryLocation)
+    ? asObj(firstLoc.deliveryLocation[0])
+    : null;
+
+  const formatLocLabel = (loc: Record<string, unknown> | null, fb: string): string => {
+    if (!loc) return fb;
+    const div = asObj(loc.administrativeDivision);
+    const parts = [loc.streetAddress, div?.municipality, div?.district, div?.state]
+      .filter((x) => typeof x === "string" && x.trim().length > 0);
+    return parts.length > 0 ? parts.join(", ") : fb;
+  };
+
+  const pCoords = Array.isArray(asObj(pLoc?.location)?.coordinates)
+    ? (asObj(pLoc?.location)?.coordinates as unknown[])
+    : [];
+  const dCoords = Array.isArray(asObj(dLoc?.location)?.coordinates)
+    ? (asObj(dLoc?.location)?.coordinates as unknown[])
+    : [];
+  const pParty = Array.isArray(pLoc?.party) ? asObj(pLoc.party[0]) : null;
+  const dParty = Array.isArray(dLoc?.party) ? asObj(dLoc.party[0]) : null;
+
+  const mats = Array.isArray(shipment?.materials)
+    ? (shipment.materials as string[])
+    : [];
+  const nature: string[] = [];
+  if (shipment?.stackableItem) nature.push("Stackable");
+  if (shipment?.fragileItem) nature.push("Fragile Items");
+  if (shipment?.hazardousItem) nature.push("Hazardous/Dangerous Goods");
+
+  const unitObj = asObj(shipment?.unit);
+
+  return {
+    orderId: Number(obj.orderId ?? fallbackId) || 0,
+    orderCode: String(
+      obj.orderCode ?? obj.orderNumber ?? obj.needNumber ?? `ORD-${fallbackId}`
+    ),
+    shipperId: Number(obj.shipperId ?? 0),
+    shipperName: String(obj.shipperName ?? obj.createdUser ?? "Shipper"),
+    status: String(obj.status ?? "NEW").toUpperCase() as OrderDto["status"],
+    shipmentMaterials: mats,
+    shipmentNature: nature,
+    totalWeight: Number(shipment?.weight ?? obj.weight ?? 0),
+    unitName: String(unitObj?.unitName ?? obj.unit ?? "Ton"),
+    estimatedPrice:
+      obj.estimatedPrice !== undefined ? Number(obj.estimatedPrice) : undefined,
+    pickup: {
+      locationName: formatLocLabel(pLoc, "Pickup Location"),
+      lat: Number(pCoords[0] ?? 27.0104),
+      lng: Number(pCoords[1] ?? 84.8777),
+      date: typeof pLoc?.date === "string" ? pLoc.date.slice(0, 10) : "—",
+      startTime: String(pLoc?.timeFrom ?? "08:00"),
+      endTime: String(pLoc?.timeTo ?? "11:00"),
+      contactPersonName: String(pParty?.contactPersonName ?? "—"),
+      contactPersonNumber: String(pParty?.contactPersonNumber ?? "—"),
+    },
+    delivery: {
+      locationName: formatLocLabel(dLoc, "Delivery Location"),
+      lat: Number(dCoords[0] ?? 27.6939),
+      lng: Number(dCoords[1] ?? 85.2818),
+      date: typeof dLoc?.date === "string" ? dLoc.date.slice(0, 10) : "—",
+      startTime: String(dLoc?.timeFrom ?? "10:00"),
+      endTime: String(dLoc?.timeTo ?? "15:00"),
+      contactPersonName: String(dParty?.contactPersonName ?? "—"),
+      contactPersonNumber: String(dParty?.contactPersonNumber ?? "—"),
+    },
+    vehicleSpecifications: specArr.map((rawSpec, idx) => {
+      const s = asObj(rawSpec) ?? {};
+      const vt = asObj(s.vehicleType);
+      return {
+        vehicleSpecificationId: Number(s.vehicleSpecificationId ?? idx + 1),
+        vehicleTypeId: Number(vt?.vehicleTypeId ?? s.vehicleTypeId ?? 1),
+        vehicleTypeName: String(vt?.typeName ?? s.vehicleTypeName ?? "Truck"),
+        weight: Number(s.weight ?? shipment?.weight ?? 0),
+        unitName: String(unitObj?.unitName ?? "Ton"),
+        offerPrice:
+          s.offerPrice !== undefined ? Number(s.offerPrice) : undefined,
+        quantity: Number(s.quantity ?? 1),
+        remarks: typeof s.remarks === "string" ? s.remarks : undefined,
+      };
+    }),
+    createdAt: String(obj.created_at ?? obj.createdAt ?? new Date().toISOString()),
+  };
 }
 
 export function OrderDetailView({ orderId, orderType }: OrderDetailViewProps) {
@@ -52,7 +169,7 @@ export function OrderDetailView({ orderId, orderType }: OrderDetailViewProps) {
 
   const fetchDetail = useCallback(async () => {
     const [orderRes, bidsRes] = await Promise.all([
-      bffProxy<OrderDto>(`order/${orderId}`),
+      bffProxy<unknown>(`order/${orderId}`),
       bffProxy<unknown>("order/bids", { query: { page: 1, limit: 50 } }),
     ]);
     const numId = Number(orderId);
@@ -60,7 +177,10 @@ export function OrderDetailView({ orderId, orderType }: OrderDetailViewProps) {
       ? unwrapList<BidItemDto>(bidsRes.data, ["items", "bids", "data"])
       : [];
     return {
-      order: orderRes.success && orderRes.data ? orderRes.data : null,
+      order:
+        orderRes.success && orderRes.data
+          ? normalizeOrderDetail(orderRes.data, orderId)
+          : null,
       bids: allBids.filter((b) => b.orderId === numId || b.bidRequestId === numId),
     };
   }, [orderId]);
@@ -96,7 +216,7 @@ export function OrderDetailView({ orderId, orderType }: OrderDetailViewProps) {
     if (!order) return;
     setCancelling(true);
     try {
-      const res = await bffProxy(`order/${order.orderId}`, {
+      const res = await bffProxy(`order/cancel/${order.orderId}`, {
         method: "PUT",
         body: { status: "CANCELLED", reason: cancelReason },
       });
@@ -233,7 +353,7 @@ export function OrderDetailView({ orderId, orderType }: OrderDetailViewProps) {
           <Card title="Shipment & Contact Details" style={{ marginBottom: 16, borderRadius: 10 }}>
             <Descriptions bordered column={{ xs: 1, sm: 2 }} size="small">
               <Descriptions.Item label="Materials">
-                {order.shipmentMaterials.join(", ")}
+                {order.shipmentMaterials.join(", ") || "—"}
               </Descriptions.Item>
               <Descriptions.Item label="Nature">
                 {order.shipmentNature.join(", ") || "Standard"}

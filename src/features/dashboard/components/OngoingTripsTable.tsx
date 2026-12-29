@@ -24,7 +24,11 @@ export function OngoingTripsTable({
       render: (val: string, record) => (
         <Link
           href={`/trip/details/${record.tripId}`}
-          style={{ fontWeight: 600, color: color.PRIMARY }}
+          style={{
+            fontWeight: 600,
+            color: color.PRIMARY,
+            fontVariantNumeric: "tabular-nums",
+          }}
         >
           {val}
         </Link>
@@ -66,6 +70,19 @@ export function OngoingTripsTable({
       dataIndex: "status",
       key: "status",
       render: (status: string) => <StatusTag status={status} />,
+    },
+    {
+      title: "Action",
+      key: "action",
+      width: 90,
+      render: (_, record) => (
+        <Link
+          href={`/trip/details/${record.tripId}`}
+          style={{ fontWeight: 600, color: color.PRIMARY, fontSize: 13 }}
+        >
+          View
+        </Link>
+      ),
     },
   ];
 

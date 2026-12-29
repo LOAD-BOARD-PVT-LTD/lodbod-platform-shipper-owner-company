@@ -2,72 +2,91 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  DeleteOutlined,
   EditOutlined,
   EyeOutlined,
-  PlusOutlined } from "@ant-design/icons";
-import { Button,
-  Form,
-  Input,
-  Select,
-  Space,
-  Switch,
-  Tag,
-} from "antd";
+  PlusOutlined,
+} from "@ant-design/icons";
+import { Button, Form, Input, Select, Space, Tabs, Tag } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { useRouter } from "next/navigation";
-import { hasPermission, isShipper, isStaff } from "@/core/auth/rbac";
-import type { UserEntity } from "@/core/contracts/auth";
+import { useRouter, useSearchParams } from "next/navigation";
+import { hasPermission, isPlatformAdmin, isShipper, isStaff } from "@/core/auth/rbac";
 import { useAppStore } from "@/core/store/useAppStore";
+import { appMessage as message } from "@/core/theme/feedback";
+import { extractListTotal } from "@/features/orders/orderUtils";
 import ConfirmModal from "@/features/shared/components/ConfirmModal";
 import DataTable from "@/features/shared/components/DataTable";
 import FilterDrawer from "@/features/shared/components/FilterDrawer";
 import PageHeader from "@/features/shared/components/PageHeader";
-import StatusTag from "@/features/shared/components/StatusTag";
-import { extractListTotal } from "@/features/orders/orderUtils";
 import { bffProxy } from "@/features/shared/utils/bffClient";
 import AccessRestrictedCard from "./AccessRestrictedCard";
-import { normalizePlatformUser } from "./normalizers";
+import { normalizePlatformUser, type NormalizedPlatformUser } from "./normalizers";
 import { unwrapList } from "./utils";
-import { appMessage as message } from "@/core/theme/feedback";
+
+type UserTabKey = "platform_users" | "staff_users";
 
 export function UsersListView() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const userProfile = useAppStore((s) => s.userProfile);
-  const [rows, setRows] = useState<UserEntity[]>([]);
+
+  const staffMode = isShipper(userProfile) || isStaff(userProfile);
+  const adminUser = isPlatformAdmin(userProfile) || !staffMode;
+
+  const paramTab = searchParams.get("tab");
+  const activeTab: UserTabKey = staffMode
+    ? "staff_users"
+    : paramTab === "staff_users"
+    ? "staff_users"
+    : "platform_users";
+
+  const [rows, setRows] = useState<NormalizedPlatformUser[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [search, setSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState<string | undefined>();
-  const [statusFilter, setStatusFilter] = useState<string | undefined>();
   const [filterOpen, setFilterOpen] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [toggleTarget, setToggleTarget] = useState<{ user: UserEntity; next: boolean } | null>(null);
-  const [savingToggle, setSavingToggle] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<NormalizedPlatformUser | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [filterForm] = Form.useForm();
 
-  const staffMode = isShipper(userProfile) || isStaff(userProfile);
   const canList = hasPermission(userProfile, "user:list_all");
   const canCreate = hasPermission(userProfile, "user:create");
   const canEdit = hasPermission(userProfile, "user:update");
+  const canDelete = hasPermission(userProfile, "user:delete");
   const canView = hasPermission(userProfile, "user:detail");
 
   const fetchUsers = useCallback(async () => {
     if (!canList) return;
     try {
-      const res = await bffProxy<unknown>("users/platform-admins", {
-        query: {
-          page,
-          limit: pageSize,
-          search: search || undefined,
-          roleCode: roleFilter,
-          status: statusFilter,
-        },
-      });
+      const res =
+        activeTab === "staff_users"
+          ? await bffProxy<unknown>("users/shipper/list", {
+              query: {
+                page,
+                limit: pageSize,
+                search: search || undefined,
+                roleCode: roleFilter,
+              },
+            })
+          : await bffProxy<unknown>("users/new-user", {
+              query: {
+                page,
+                limit: pageSize,
+                search: search || undefined,
+                roleCode: roleFilter,
+              },
+            });
+
       if (res.success && res.data) {
-        const list = unwrapList<unknown>(res.data, ["users", "data", "items"]).map(
-          normalizePlatformUser
-        );
+        const list = unwrapList<unknown>(res.data, [
+          "users",
+          "shippers",
+          "data",
+          "items",
+        ]).map(normalizePlatformUser);
         setRows(list);
         setTotal(res.meta?.total ?? extractListTotal(res.data, list.length));
       } else {
@@ -76,7 +95,7 @@ export function UsersListView() {
     } finally {
       setLoading(false);
     }
-  }, [canList, page, pageSize, search, roleFilter, statusFilter]);
+  }, [canList, activeTab, page, pageSize, search, roleFilter]);
 
   useEffect(() => {
     if (!canList) return;
@@ -87,113 +106,103 @@ export function UsersListView() {
     const q = search.trim().toLowerCase();
     return rows.filter((u) => {
       if (roleFilter && !u.roles?.some((r) => r.roleCode === roleFilter)) return false;
-      if (statusFilter === "APPROVED" && !u.isApproved) return false;
-      if (statusFilter === "PENDING" && u.isApproved) return false;
       if (!q) return true;
       const fullName = `${u.firstName} ${u.middleName ?? ""} ${u.lastName}`.toLowerCase();
       return (
         fullName.includes(q) ||
         u.email?.toLowerCase().includes(q) ||
-        u.contactNumber?.includes(q)
+        u.contactNumber?.includes(q) ||
+        (u.shipperName ?? "").toLowerCase().includes(q)
       );
     });
-  }, [rows, search, roleFilter, statusFilter]);
+  }, [rows, search, roleFilter]);
 
-  const handleConfirmToggle = async () => {
-    if (!toggleTarget) return;
-    setSavingToggle(true);
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
     try {
-      const res = await bffProxy(`users/${toggleTarget.user.userId}`, {
-        method: "PUT",
-        body: { isApproved: toggleTarget.next, isActive: toggleTarget.next },
+      const res = await bffProxy(`users/new-user/${deleteTarget.userId}`, {
+        method: "DELETE",
       });
       if (res.success) {
-        setRows((prev) =>
-          prev.map((u) =>
-            u.userId === toggleTarget.user.userId
-              ? { ...u, isApproved: toggleTarget.next }
-              : u
-          )
-        );
-        message.success("User status updated.");
+        message.success("User deleted successfully.");
+        setRows((prev) => prev.filter((u) => u.userId !== deleteTarget.userId));
+        setTotal((t) => Math.max(0, t - 1));
       } else {
-        message.error(res.error?.message ?? "Failed to update status.");
+        message.error(res.error?.message ?? "Failed to delete user.");
       }
     } finally {
-      setSavingToggle(false);
-      setToggleTarget(null);
+      setDeleting(false);
+      setDeleteTarget(null);
     }
   };
 
-  const columns: ColumnsType<UserEntity> = [
+  const handleTabChange = (nextKey: string) => {
+    const nextTab = nextKey as UserTabKey;
+    setLoading(true);
+    setPage(1);
+    setSearch("");
+    setRoleFilter(undefined);
+    filterForm.resetFields();
+    router.replace(`/users?tab=${nextTab}`);
+  };
+
+  const columns: ColumnsType<NormalizedPlatformUser> = [
     {
-      title: "S.N.",
-      key: "sn",
-      width: 65,
-      render: (_, __, idx) => (page - 1) * pageSize + idx + 1,
-    },
-    {
-      title: "Full Name",
+      title: "Name",
       key: "name",
-      render: (_, r) =>
-        [r.firstName, r.middleName, r.lastName].filter(Boolean).join(" ") || "—",
-    },
-    {
-      title: "Email",
-      dataIndex: "email",
-      key: "email",
+      render: (_, r) => (
+        <span style={{ fontWeight: 600 }}>
+          {[r.firstName, r.middleName, r.lastName].filter(Boolean).join(" ") || "—"}
+        </span>
+      ),
     },
     {
       title: "Contact Number",
       dataIndex: "contactNumber",
       key: "contactNumber",
+      render: (v?: string) => v || "—",
     },
     {
-      title: "Role",
-      key: "roles",
+      title: "Role Name",
+      key: "roleName",
       render: (_, r) => (
-        <Space wrap>
-          {(r.roles ?? []).map((role) => (
-            <Tag key={role.roleId} color="orange">
-              {role.roleName}
-            </Tag>
-          ))}
+        <Space wrap size={[4, 4]}>
+          {(r.roles ?? []).length > 0
+            ? (r.roles ?? []).map((role) => (
+                <Tag key={`${role.roleId}-${role.roleCode}`} color="orange">
+                  {role.roleName}
+                </Tag>
+              ))
+            : "—"}
         </Space>
       ),
     },
-    {
-      title: "Approval",
-      key: "approval",
-      render: (_, r) => (
-        <StatusTag status={r.isApproved ? "APPROVED" : "PENDING"} />
-      ),
-    },
-    {
-      title: "Active",
-      key: "active",
-      render: (_, r) => (
-        <Switch
-          size="small"
-          checked={Boolean(r.isApproved)}
-          disabled={!canEdit}
-          onChange={(checked) => setToggleTarget({ user: r, next: checked })}
-        />
-      ),
-    },
+    ...(activeTab === "staff_users"
+      ? [
+          {
+            title: "Shipper Name",
+            key: "shipperName",
+            render: (_: unknown, r: NormalizedPlatformUser) =>
+              r.shipperName || r.company?.companyName || "—",
+          },
+        ]
+      : []),
     {
       title: "Action",
       key: "action",
-      width: 150,
+      width: 210,
       render: (_, r) => (
-        <Space>
-          {canView && (
+        <Space size={4}>
+          {canDelete && (
             <Button
               type="text"
+              danger
               size="small"
-              icon={<EyeOutlined />}
-              onClick={() => router.push(`/users/details/${r.userId}`)}
+              icon={<DeleteOutlined />}
+              onClick={() => setDeleteTarget(r)}
             >
-              View
+              Delete
             </Button>
           )}
           {canEdit && (
@@ -204,6 +213,16 @@ export function UsersListView() {
               onClick={() => router.push(`/users/edit/${r.userId}`)}
             >
               Edit
+            </Button>
+          )}
+          {canView && (
+            <Button
+              type="text"
+              size="small"
+              icon={<EyeOutlined />}
+              onClick={() => router.push(`/users/details/${r.userId}`)}
+            >
+              View
             </Button>
           )}
         </Space>
@@ -217,14 +236,21 @@ export function UsersListView() {
     );
   }
 
+  const tabItems = [
+    ...(adminUser && !staffMode
+      ? [{ key: "platform_users", label: "Platform Users" }]
+      : []),
+    { key: "staff_users", label: "Staff Users" },
+  ];
+
   return (
     <div>
       <PageHeader
-        title={staffMode ? "Staff Management" : "Users & Platform Admins"}
+        title={staffMode ? "Staff List" : "Users"}
         subtitle={
           staffMode
             ? "Manage dispatch coordinators and company staff accounts"
-            : "Manage platform administrators, staff, and system user access"
+            : "Manage platform users and shipper staff accounts"
         }
         breadcrumbs={[{ title: "Dashboard", href: "/" }, { title: staffMode ? "Staff" : "Users" }]}
         extra={
@@ -234,30 +260,34 @@ export function UsersListView() {
               icon={<PlusOutlined />}
               onClick={() => router.push("/users/create")}
             >
-              Create {staffMode ? "Staff" : "User"}
+              {staffMode ? "+ Create New Staff" : "Create New Users"}
             </Button>
           )
         }
       />
 
-      <DataTable<UserEntity>
+      <Tabs activeKey={activeTab} onChange={handleTabChange} items={tabItems} />
+
+      <DataTable<NormalizedPlatformUser>
         rowKey="userId"
         columns={columns}
         dataSource={filteredRows}
         loading={loading}
-        total={search || roleFilter || statusFilter ? filteredRows.length : total}
+        total={search || roleFilter ? filteredRows.length : total}
         page={page}
         pageSize={pageSize}
         onPageChange={(nextP, nextSize) => {
+          setLoading(true);
           setPage(nextP);
           setPageSize(nextSize);
         }}
         searchValue={search}
-        searchPlaceholder="Search by name, email, or phone..."
+        searchPlaceholder="Search by name, contact number, or shipper..."
         onSearchChange={(val) => {
           setSearch(val);
           setPage(1);
         }}
+        activeFilterCount={roleFilter ? 1 : 0}
         onOpenFilter={() => setFilterOpen(true)}
         onRefresh={() => {
           setLoading(true);
@@ -272,14 +302,13 @@ export function UsersListView() {
         onApply={() => {
           const vals = filterForm.getFieldsValue();
           setRoleFilter(vals.roleCode);
-          setStatusFilter(vals.status);
           setPage(1);
           setFilterOpen(false);
         }}
         onReset={() => {
           filterForm.resetFields();
           setRoleFilter(undefined);
-          setStatusFilter(undefined);
+          setSearch("");
           setPage(1);
           setFilterOpen(false);
         }}
@@ -292,24 +321,14 @@ export function UsersListView() {
               options={[
                 { label: "Platform Admin", value: "PLATFORM_ADMIN" },
                 { label: "Shipper", value: "SHIPPER" },
-                { label: "Vehicle Owner", value: "VEHICLE_OWNER" },
                 { label: "Dispatch Coordinator", value: "STAFF_DISPATCH" },
               ]}
             />
           </Form.Item>
-          <Form.Item name="status" label="Approval Status">
-            <Select
-              allowClear
-              placeholder="Select status"
-              options={[
-                { label: "Approved", value: "APPROVED" },
-                { label: "Pending", value: "PENDING" },
-              ]}
-            />
-          </Form.Item>
-          <Form.Item name="keyword" label="Contact / Email">
+          <Form.Item name="keyword" label="Name / Contact Number">
             <Input
-              placeholder="Filter email or contact"
+              placeholder="Filter by name or contact"
+              value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
           </Form.Item>
@@ -317,15 +336,17 @@ export function UsersListView() {
       </FilterDrawer>
 
       <ConfirmModal
-        open={Boolean(toggleTarget)}
-        title="Confirm User Status Change"
-        description={`Are you sure you want to ${
-          toggleTarget?.next ? "activate" : "deactivate"
-        } ${toggleTarget?.user.firstName ?? ""} ${toggleTarget?.user.lastName ?? ""}?`}
-        confirmText="Update Status"
-        loading={savingToggle}
-        onConfirm={() => void handleConfirmToggle()}
-        onCancel={() => setToggleTarget(null)}
+        open={Boolean(deleteTarget)}
+        title="Delete User"
+        description={`Are you sure you want to delete ${
+          [deleteTarget?.firstName, deleteTarget?.lastName].filter(Boolean).join(" ") ||
+          "this user"
+        }?`}
+        confirmText="Delete"
+        danger
+        loading={deleting}
+        onConfirm={() => void handleConfirmDelete()}
+        onCancel={() => setDeleteTarget(null)}
       />
     </div>
   );

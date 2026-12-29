@@ -4,8 +4,10 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   CheckCircleOutlined,
   CloseCircleOutlined,
-  EyeOutlined } from "@ant-design/icons";
-import { Button,
+  EyeOutlined,
+} from "@ant-design/icons";
+import {
+  Button,
   Descriptions,
   Drawer,
   Form,
@@ -16,7 +18,10 @@ import { Button,
   Typography,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
+import { hasPermission } from "@/core/auth/rbac";
 import type { DriverDto } from "@/core/contracts/domain";
+import { useAppStore } from "@/core/store/useAppStore";
+import { appMessage as message } from "@/core/theme/feedback";
 import { color } from "@/core/theme/tokens";
 import DataTable from "@/features/shared/components/DataTable";
 import PageHeader from "@/features/shared/components/PageHeader";
@@ -25,11 +30,24 @@ import { normalizeDriver } from "@/features/users-roles/normalizers";
 import { unwrapList } from "@/features/users-roles/utils";
 import { fleetApi } from "../../api/fleetApi";
 import { formatDualDate } from "../../utils/plateNumber";
-import { appMessage as message } from "@/core/theme/feedback";
+import AccessRestrictedCard from "../AccessRestrictedCard";
 
 export function TqmsDriverListView() {
+  const userProfile = useAppStore((s) => s.userProfile);
+  const canAccess = hasPermission(userProfile, [
+    "tqms:list_all",
+    "tqms:list",
+    "driver:list_all",
+    "driver:list",
+  ]);
+  const canReview = hasPermission(userProfile, [
+    "tqms:update",
+    "vehicle:approve",
+    "driver:update",
+  ]);
+
   const [drivers, setDrivers] = useState<DriverDto[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(canAccess);
   const [search, setSearch] = useState("");
   const [selectedDriver, setSelectedDriver] = useState<DriverDto | null>(null);
   const [actionTarget, setActionTarget] = useState<{
@@ -39,30 +57,34 @@ export function TqmsDriverListView() {
   const [submitting, setSubmitting] = useState(false);
   const [form] = Form.useForm();
 
+  const fetchDrivers = useCallback(async () => {
+    const res = await fleetApi.listDrivers({ page: 1, limit: 100 });
+    if (res.success && res.data) {
+      return unwrapList<unknown>(res.data, ["drivers", "data", "items"]).map(
+        normalizeDriver
+      );
+    }
+    return null;
+  }, []);
+
   const loadDrivers = useCallback(async () => {
+    if (!canAccess) return;
     setLoading(true);
     try {
-      const res = await fleetApi.listDrivers({ page: 1, limit: 100 });
-      if (res.success && res.data) {
-        setDrivers(
-          unwrapList<unknown>(res.data, ["drivers", "data", "items"]).map(normalizeDriver)
-        );
-      }
+      const list = await fetchDrivers();
+      if (list) setDrivers(list);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [canAccess, fetchDrivers]);
 
   useEffect(() => {
+    if (!canAccess) return;
     let active = true;
     (async () => {
       try {
-        const res = await fleetApi.listDrivers({ page: 1, limit: 100 });
-        if (active && res.success && res.data) {
-          setDrivers(
-            unwrapList<unknown>(res.data, ["drivers", "data", "items"]).map(normalizeDriver)
-          );
-        }
+        const list = await fetchDrivers();
+        if (active && list) setDrivers(list);
       } finally {
         if (active) setLoading(false);
       }
@@ -70,7 +92,7 @@ export function TqmsDriverListView() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [canAccess, fetchDrivers]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -85,7 +107,7 @@ export function TqmsDriverListView() {
   }, [drivers, search]);
 
   const handleActionSubmit = async () => {
-    if (!actionTarget) return;
+    if (!actionTarget || !canReview) return;
     const values = await form.validateFields();
     setSubmitting(true);
     try {
@@ -111,6 +133,12 @@ export function TqmsDriverListView() {
       setSubmitting(false);
     }
   };
+
+  if (!canAccess) {
+    return (
+      <AccessRestrictedCard subtitle="You do not have permission to access TQMS Drivers." />
+    );
+  }
 
   const columns: ColumnsType<DriverDto> = [
     {
@@ -171,7 +199,7 @@ export function TqmsDriverListView() {
           >
             View
           </Button>
-          {record.tqmsStatus !== "VERIFIED" && (
+          {canReview && record.tqmsStatus !== "VERIFIED" && (
             <Button
               type="link"
               size="small"
@@ -185,18 +213,20 @@ export function TqmsDriverListView() {
               Verify
             </Button>
           )}
-          <Button
-            type="link"
-            size="small"
-            danger
-            icon={<CloseCircleOutlined />}
-            onClick={() => {
-              form.resetFields();
-              setActionTarget({ driver: record, action: "REJECT" });
-            }}
-          >
-            Reject
-          </Button>
+          {canReview && (
+            <Button
+              type="link"
+              size="small"
+              danger
+              icon={<CloseCircleOutlined />}
+              onClick={() => {
+                form.resetFields();
+                setActionTarget({ driver: record, action: "REJECT" });
+              }}
+            >
+              Reject
+            </Button>
+          )}
         </Space>
       ),
     },

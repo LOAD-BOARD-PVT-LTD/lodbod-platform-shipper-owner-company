@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useMemo, useState } from "react";
-import { EditOutlined, EyeOutlined, PlusOutlined } from "@ant-design/icons";
+import { DeleteOutlined, EditOutlined, EyeOutlined, PlusOutlined } from "@ant-design/icons";
 import { Button, Form, Select, Space, Tooltip, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import Link from "next/link";
@@ -9,7 +9,9 @@ import { useRouter } from "next/navigation";
 import { hasPermission } from "@/core/auth/rbac";
 import type { TripDto } from "@/core/contracts/domain";
 import { useAppStore } from "@/core/store/useAppStore";
+import { appMessage as message } from "@/core/theme/feedback";
 import { color } from "@/core/theme/tokens";
+import ConfirmModal from "@/features/shared/components/ConfirmModal";
 import DataTable from "@/features/shared/components/DataTable";
 import FilterDrawer from "@/features/shared/components/FilterDrawer";
 import PageHeader from "@/features/shared/components/PageHeader";
@@ -64,9 +66,12 @@ export function TripListView({
   const [filterOpen, setFilterOpen] = useState(false);
   const [draftStatus, setDraftStatus] = useState<string | undefined>(undefined);
   const [appliedStatus, setAppliedStatus] = useState<string | undefined>(undefined);
+  const [deleteTarget, setDeleteTarget] = useState<NormalizedTrip | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const canCreate = !completedOnly && Boolean(userProfile) && hasPermission(userProfile, "trip:create");
   const canUpdate = !completedOnly && Boolean(userProfile) && hasPermission(userProfile, "trip:update");
+  const canDelete = !completedOnly && Boolean(userProfile) && hasPermission(userProfile, "trip:delete");
 
   const handleRefresh = useCallback(async () => {
     setLoading(true);
@@ -85,6 +90,23 @@ export function TripListView({
       setLoading(false);
     }
   }, [completedOnly]);
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      const res = await fleetApi.deleteTrip(deleteTarget.tripId);
+      if (res.success) {
+        message.success("Trip deleted successfully");
+        setDeleteTarget(null);
+        await handleRefresh();
+      } else {
+        message.error(res.error?.message || "Trip delete failed");
+      }
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const filteredTrips = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -105,24 +127,16 @@ export function TripListView({
 
   const columns: ColumnsType<NormalizedTrip> = [
     {
-      title: "Trip No.",
-      dataIndex: "tripCode",
-      key: "tripCode",
-      render: (val: string, r) => (
-        <Link href={`/trip/details/${r.tripId}`} style={{ fontWeight: 700, color: color.TEXT_COLOR }}>
-          {val}
-        </Link>
-      ),
-    },
-    {
       title: "Vehicle No.",
       dataIndex: "vehicleNumber",
       key: "vehicleNumber",
       render: (val: string, r) => (
         <Space direction="vertical" size={2}>
-          <Typography.Text strong>{val}</Typography.Text>
+          <Link href={`/trip/details/${r.tripId}`} style={{ fontWeight: 700, color: color.TEXT_COLOR }}>
+            {val || r.tripCode}
+          </Link>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            {r.driverName}
+            {r.tripCode} {r.driverName && r.driverName !== "—" ? `• ${r.driverName}` : ""}
           </Typography.Text>
         </Space>
       ),
@@ -141,7 +155,7 @@ export function TripListView({
       title: "Order Number",
       dataIndex: "orderCode",
       key: "orderCode",
-      render: (val?: string | null) => val || "Manual Trip",
+      render: (val?: string | null) => val || "N/A",
     },
     {
       title: "Trip Status",
@@ -164,22 +178,34 @@ export function TripListView({
       title: "Action",
       key: "actions",
       fixed: "right",
-      width: 170,
+      width: 220,
       render: (_, r) => {
         const lockedEdit =
           Boolean(r.orderId) ||
           ["journey_started", "en_route", "on_hold", "completed"].includes(r.status);
+        const lockedDelete = Boolean(r.orderId) || r.status === "completed";
         return (
           <Space size={4}>
-            <Button
-              type="link"
-              size="small"
-              icon={<EyeOutlined />}
-              style={{ color: color.PRIMARY, fontWeight: 600 }}
-              onClick={() => router.push(`/trip/details/${r.tripId}`)}
-            >
-              View
-            </Button>
+            {canDelete && (
+              <Tooltip
+                title={
+                  lockedDelete
+                    ? "Deleting is disabled for completed or order-linked trips"
+                    : "Delete Trip"
+                }
+              >
+                <Button
+                  type="link"
+                  size="small"
+                  danger
+                  icon={<DeleteOutlined />}
+                  disabled={lockedDelete}
+                  onClick={() => setDeleteTarget(r)}
+                >
+                  Delete
+                </Button>
+              </Tooltip>
+            )}
             {canUpdate && (
               <Tooltip
                 title={
@@ -199,6 +225,20 @@ export function TripListView({
                 </Button>
               </Tooltip>
             )}
+            <Link
+              href={`/trip/details/${r.tripId}`}
+              style={{
+                color: color.PRIMARY,
+                fontWeight: 600,
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 4,
+                padding: "0 6px",
+              }}
+            >
+              <EyeOutlined />
+              View
+            </Link>
           </Space>
         );
       },
@@ -208,15 +248,15 @@ export function TripListView({
   return (
     <div>
       <PageHeader
-        title={completedOnly ? "Completed Trips" : "Trips"}
+        title={completedOnly ? "Completed Trips" : "Trip"}
         subtitle={
           completedOnly
-            ? "Archive of delivered and settled freight trips"
-            : "Track, manage, and dispatch active freight trips"
+            ? "Track completed trips."
+            : "Track, manage and create trips."
         }
         breadcrumbs={[
           { title: "Dashboard", href: "/" },
-          { title: completedOnly ? "Completed Trips" : "Trips" },
+          { title: completedOnly ? "Completed Trips" : "Trip" },
         ]}
         extra={
           <Space wrap>
@@ -227,7 +267,7 @@ export function TripListView({
                 icon={<PlusOutlined />}
                 onClick={() => router.push("/trip/create")}
               >
-                Create New Trip
+                + Create New Trip
               </Button>
             )}
           </Space>
@@ -243,6 +283,7 @@ export function TripListView({
         searchPlaceholder="Search trip code, vehicle, driver, location..."
         onSearchChange={setSearch}
         onOpenFilter={completedOnly ? undefined : () => setFilterOpen(true)}
+        activeFilterCount={appliedStatus ? 1 : 0}
         onRefresh={() => void handleRefresh()}
       />
 
@@ -279,6 +320,17 @@ export function TripListView({
           </Form.Item>
         </Form>
       </FilterDrawer>
+
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        title="Delete Trip"
+        description={`Are you sure you want to delete trip ${deleteTarget?.tripCode}?`}
+        danger
+        confirmText="Delete"
+        loading={deleting}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }

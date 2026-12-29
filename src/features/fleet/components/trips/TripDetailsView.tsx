@@ -6,7 +6,7 @@ import {
   PauseCircleOutlined,
   PlayCircleOutlined,
   SwapOutlined,
-  } from "@ant-design/icons";
+} from "@ant-design/icons";
 import {
   Button,
   Card,
@@ -16,6 +16,7 @@ import {
   Empty,
   Form,
   Input,
+  List,
   Modal,
   Radio,
   Row,
@@ -25,15 +26,15 @@ import {
   Typography,
 } from "antd";
 import type { GeoCoordinate, TripDto, VehicleDto } from "@/core/contracts/domain";
+import { appMessage as message } from "@/core/theme/feedback";
 import { color } from "@/core/theme/tokens";
 import MapCanvas, { type MapMarkerItem } from "@/features/shared/components/MapCanvas";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
 import { unwrapList } from "@/features/users-roles/utils";
 import { fleetApi } from "../../api/fleetApi";
-import { normalizeTrip, normalizeVehicle } from "../../api/fleetNormalizers";
+import { normalizeTrip, normalizeVehicle, type NormalizedTrip } from "../../api/fleetNormalizers";
 import { formatDualDate } from "../../utils/plateNumber";
-import { appMessage as message } from "@/core/theme/feedback";
 
 type TripStatus = TripDto["status"];
 
@@ -72,7 +73,9 @@ export function TripDetailsView({
   initialTrip: TripDto | null;
   initialRouteCoords: GeoCoordinate[];
 }) {
-  const [trip, setTrip] = useState<TripDto | null>(initialTrip);
+  const [trip, setTrip] = useState<NormalizedTrip | null>(
+    initialTrip ? normalizeTrip(initialTrip) : null
+  );
   const [routeCoords, setRouteCoords] = useState<GeoCoordinate[]>(initialRouteCoords);
   const [transitionModal, setTransitionModal] = useState<Exclude<
     TripStatus,
@@ -81,7 +84,6 @@ export function TripDetailsView({
   const [transitionRemarks, setTransitionRemarks] = useState("");
   const [transitioning, setTransitioning] = useState(false);
 
-  // Vehicle Change / Shift Request Drawer
   const [shiftDrawerOpen, setShiftDrawerOpen] = useState(false);
 
   const refreshTrip = async () => {
@@ -203,13 +205,8 @@ export function TripDetailsView({
           trip.status !== "completed" &&
           trip.status !== "cancelled" && (
             <Space wrap>
-              <Button
-                icon={<SwapOutlined />}
-                onClick={() => {
-                  setShiftDrawerOpen(true);
-                }}
-              >
-                Change / Shift Vehicle
+              <Button icon={<SwapOutlined />} onClick={() => setShiftDrawerOpen(true)}>
+                Change Vehicle
               </Button>
               {availableTransitions.map((nextStatus) => {
                 const cfg = TRANSITION_LABELS[nextStatus];
@@ -231,7 +228,7 @@ export function TripDetailsView({
       />
 
       <Space direction="vertical" style={{ width: "100%" }} size={16}>
-        <Card style={{ borderRadius: 10, borderColor: color.BORDER_GREY }}>
+        <Card style={{ borderRadius: 12, borderColor: color.BORDER_GREY }}>
           <Steps
             current={stepIndex}
             items={[
@@ -247,7 +244,7 @@ export function TripDetailsView({
           <Col xs={24} lg={15}>
             <Card
               title="Route Map & Live Position"
-              style={{ borderRadius: 10, borderColor: color.BORDER_GREY }}
+              style={{ borderRadius: 12, borderColor: color.BORDER_GREY }}
             >
               <MapCanvas
                 center={mapCenter}
@@ -262,19 +259,19 @@ export function TripDetailsView({
           <Col xs={24} lg={9}>
             <Card
               title="Dispatch Summary"
-              style={{ borderRadius: 10, borderColor: color.BORDER_GREY }}
+              style={{ borderRadius: 12, borderColor: color.BORDER_GREY }}
             >
               <Descriptions column={1} bordered size="small">
-                <Descriptions.Item label="Trip Code">
+                <Descriptions.Item label="Trip No.">
                   <Typography.Text strong>{trip.tripCode}</Typography.Text>
                 </Descriptions.Item>
-                <Descriptions.Item label="Status">
+                <Descriptions.Item label="Trip Status">
                   <StatusTag status={trip.status} />
                 </Descriptions.Item>
-                <Descriptions.Item label="Order Code">
+                <Descriptions.Item label="Order Number">
                   {trip.orderCode || "Manual Trip"}
                 </Descriptions.Item>
-                <Descriptions.Item label="Vehicle Number">
+                <Descriptions.Item label="Vehicle No.">
                   {trip.vehicleNumber}
                 </Descriptions.Item>
                 <Descriptions.Item label="Vehicle Type">
@@ -283,11 +280,11 @@ export function TripDetailsView({
                 <Descriptions.Item label="Driver">
                   {trip.driverName} {trip.driverContact ? `(${trip.driverContact})` : ""}
                 </Descriptions.Item>
-                <Descriptions.Item label="Shipper">
-                  {trip.shipperName || "—"}
+                <Descriptions.Item label="Transport Company">
+                  {trip.transportCompany || "—"}
                 </Descriptions.Item>
-                <Descriptions.Item label="Vehicle Owner">
-                  {trip.vehicleOwnerName || "—"}
+                <Descriptions.Item label="Material">
+                  {trip.material || "—"}
                 </Descriptions.Item>
                 <Descriptions.Item label="Estimated Distance">
                   {trip.estimatedDistanceKm ? `${trip.estimatedDistanceKm} km` : "—"}
@@ -298,14 +295,14 @@ export function TripDetailsView({
         </Row>
 
         <Card
-          title="Pickup & Delivery Details (Server-Resolved)"
-          style={{ borderRadius: 10, borderColor: color.BORDER_GREY }}
+          title="Pickup & Delivery Details"
+          style={{ borderRadius: 12, borderColor: color.BORDER_GREY }}
         >
           <Descriptions bordered column={{ xs: 1, md: 2 }} size="small">
-            <Descriptions.Item label="Pickup Location">
+            <Descriptions.Item label="From">
               {trip.pickupLabel || trip.pickupLocation}
             </Descriptions.Item>
-            <Descriptions.Item label="Delivery Location">
+            <Descriptions.Item label="To">
               {trip.deliveryLabel || trip.deliveryLocation}
             </Descriptions.Item>
             <Descriptions.Item label="Pickup Coordinates">
@@ -314,7 +311,7 @@ export function TripDetailsView({
             <Descriptions.Item label="Delivery Coordinates">
               {trip.deliveryLat.toFixed(5)}, {trip.deliveryLng.toFixed(5)}
             </Descriptions.Item>
-            <Descriptions.Item label="Scheduled Date">
+            <Descriptions.Item label="Pickup Date">
               {formatDualDate(trip.scheduledDate || trip.createdAt)}
             </Descriptions.Item>
             <Descriptions.Item label="Started At">
@@ -323,11 +320,30 @@ export function TripDetailsView({
             <Descriptions.Item label="Completed At">
               {formatDualDate(trip.completedAt)}
             </Descriptions.Item>
-            <Descriptions.Item label="Created At">
+            <Descriptions.Item label="Created on">
               {formatDualDate(trip.createdAt)}
             </Descriptions.Item>
           </Descriptions>
         </Card>
+
+        {trip.vehicleShift && trip.vehicleShift.length > 0 && (
+          <Card
+            title="Shift Vehicle Details"
+            style={{ borderRadius: 12, borderColor: color.BORDER_GREY }}
+          >
+            <List
+              dataSource={trip.vehicleShift}
+              renderItem={(s) => (
+                <List.Item>
+                  <List.Item.Meta
+                    title={s.vehicleNumber || "N/A"}
+                    description={s.reason ? `Reason: ${s.reason}` : undefined}
+                  />
+                </List.Item>
+              )}
+            />
+          </Card>
+        )}
       </Space>
 
       {/* Status Transition Modal */}
@@ -362,7 +378,6 @@ export function TripDetailsView({
         </Space>
       </Modal>
 
-      {/* Vehicle Change / Shift Request Drawer */}
       {shiftDrawerOpen && (
         <TripShiftDrawer
           open={shiftDrawerOpen}
@@ -450,7 +465,7 @@ function TripShiftDrawer({
   return (
     <Drawer
       open={open}
-      title={`Vehicle Change / Shift Request — ${trip.tripCode}`}
+      title={`Change Vehicle — ${trip.tripCode}`}
       width={460}
       onClose={onClose}
       footer={
@@ -467,7 +482,7 @@ function TripShiftDrawer({
       }
     >
       <Form form={shiftForm} layout="vertical">
-        <Form.Item label="Current Assigned Vehicle">
+        <Form.Item label="Current Vehicle">
           <Input value={trip.vehicleNumber} disabled />
         </Form.Item>
 
@@ -502,7 +517,7 @@ function TripShiftDrawer({
         ) : (
           <Form.Item
             name="requestedVehicleNumber"
-            label="Replacement Vehicle Plate Number"
+            label="Requested Vehicle No."
             rules={[
               { required: true, message: "Enter replacement vehicle plate number" },
               { min: 4, message: "Plate number must be at least 4 characters" },
@@ -514,7 +529,7 @@ function TripShiftDrawer({
 
         <Form.Item
           name="reason"
-          label="Reason for Vehicle Change"
+          label="Reason"
           rules={[
             { required: true, message: "Reason is required" },
             { min: 5, message: "Please provide at least 5 characters" },

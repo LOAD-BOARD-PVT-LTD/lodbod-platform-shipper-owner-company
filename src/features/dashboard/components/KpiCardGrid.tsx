@@ -6,13 +6,14 @@ import {
   CarOutlined,
   CheckCircleOutlined,
   ClockCircleOutlined,
+  PercentageOutlined,
   RiseOutlined,
   ShoppingOutlined,
   TeamOutlined,
   TrophyOutlined,
 } from "@ant-design/icons";
 import type { DashboardSummaryDto } from "@/core/contracts/domain";
-import { color } from "@/core/theme/tokens";
+import { color, elevation } from "@/core/theme/tokens";
 
 const TONE_MAP: Record<string, { accent: string; bg: string }> = {
   primary: { accent: color.PRIMARY, bg: "#FFF5F1" },
@@ -24,9 +25,14 @@ const TONE_MAP: Record<string, { accent: string; bg: string }> = {
 
 function getKpiIcon(key: string, accent: string) {
   const style = { fontSize: 20, color: accent };
-  if (key.includes("vehicle") || key.includes("fleet")) return <CarOutlined style={style} />;
+  if (key.includes("rate") || key.includes("delivery")) return <PercentageOutlined style={style} />;
+  if (key.includes("vehicle") || key.includes("fleet") || key.includes("in_job")) {
+    return <CarOutlined style={style} />;
+  }
   if (key.includes("point")) return <TrophyOutlined style={style} />;
-  if (key.includes("owner") || key.includes("shipper")) return <TeamOutlined style={style} />;
+  if (key.includes("owner") || key.includes("shipper") || key.includes("user")) {
+    return <TeamOutlined style={style} />;
+  }
   if (key.includes("completed")) return <CheckCircleOutlined style={style} />;
   if (key.includes("bid")) return <ClockCircleOutlined style={style} />;
   if (key.includes("trip")) return <RiseOutlined style={style} />;
@@ -34,6 +40,8 @@ function getKpiIcon(key: string, accent: string) {
 }
 
 export function KpiCardGrid({ kpis }: { kpis: DashboardSummaryDto["kpis"] }) {
+  if (!kpis || kpis.length === 0) return null;
+
   return (
     <Row gutter={[16, 16]} style={{ marginBottom: 20 }}>
       {kpis.map((kpi) => {
@@ -43,10 +51,10 @@ export function KpiCardGrid({ kpis }: { kpis: DashboardSummaryDto["kpis"] }) {
             <Card
               styles={{ body: { padding: "18px 20px" } }}
               style={{
-                borderRadius: 10,
+                borderRadius: 12,
                 borderColor: color.BORDER_GREY,
                 height: "100%",
-                boxShadow: "0 1px 3px rgba(16, 24, 40, 0.05)",
+                boxShadow: elevation.CARD_SHADOW,
               }}
             >
               <div
@@ -69,6 +77,7 @@ export function KpiCardGrid({ kpis }: { kpis: DashboardSummaryDto["kpis"] }) {
                     fontWeight: 700,
                     fontSize: 26,
                     marginTop: 4,
+                    fontVariantNumeric: "tabular-nums",
                   }}
                 />
                 <div
@@ -95,6 +104,7 @@ export function KpiCardGrid({ kpis }: { kpis: DashboardSummaryDto["kpis"] }) {
                       border: "none",
                       fontWeight: 600,
                       fontSize: 11,
+                      fontVariantNumeric: "tabular-nums",
                     }}
                   >
                     {kpi.delta}

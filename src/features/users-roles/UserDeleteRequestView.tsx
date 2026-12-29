@@ -1,26 +1,21 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  DownloadOutlined,
-  EyeOutlined } from "@ant-design/icons";
-import { Alert,
-  Button,
-  Space,
-  Tabs,
-} from "antd";
+import { DownloadOutlined, EyeOutlined } from "@ant-design/icons";
+import { Alert, Button, Form, Input, Space, Tabs } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useRouter } from "next/navigation";
 import { hasPermission } from "@/core/auth/rbac";
 import { useAppStore } from "@/core/store/useAppStore";
+import { appMessage as message } from "@/core/theme/feedback";
+import { extractListTotal } from "@/features/orders/orderUtils";
 import ConfirmModal from "@/features/shared/components/ConfirmModal";
 import DataTable from "@/features/shared/components/DataTable";
+import FilterDrawer from "@/features/shared/components/FilterDrawer";
 import PageHeader from "@/features/shared/components/PageHeader";
 import { bffProxy } from "@/features/shared/utils/bffClient";
-import { exportRowsToExcel } from "@/features/shared/utils/exportExcel";
-import { normalizeDriver, normalizeVehicleOwner } from "./normalizers";
-import { formatDateTime, unwrapList } from "./utils";
-import { appMessage as message } from "@/core/theme/feedback";
+import AccessRestrictedCard from "./AccessRestrictedCard";
+import { downloadCsv, formatDateTime, unwrapList } from "./utils";
 
 interface DeleteRequestRow {
   id: number;
@@ -29,96 +24,143 @@ interface DeleteRequestRow {
   contactNumber: string;
   requestDate: string;
   vehicleCount: number;
+  pendingVehicles: number;
+  editRequestedVehicles: number;
+  approvalPendingVehicles: number;
   driverCount: number;
   ongoingBids: number;
   assignedVehicle: number;
 }
 
+function mapDeleteRequestRow(raw: unknown): DeleteRequestRow {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const userObj = (
+    typeof r.user === "object" && r.user !== null
+      ? r.user
+      : typeof r.userId === "object" && r.userId !== null
+      ? r.userId
+      : r
+  ) as Record<string, unknown>;
+  const company = (
+    typeof userObj.company === "object" && userObj.company !== null ? userObj.company : {}
+  ) as Record<string, unknown>;
+
+  const name =
+    String(company.companyName ?? "").trim() ||
+    String(r.name ?? "").trim() ||
+    [userObj.firstName, userObj.middleName, userObj.lastName]
+      .filter((x) => typeof x === "string" && x.trim())
+      .join(" ") ||
+    "N/A";
+
+  const userId = Number(
+    typeof r.userId === "number" || typeof r.userId === "string"
+      ? r.userId
+      : userObj.userId ?? r.driverId ?? r.vehicleOwnerId ?? 0
+  );
+  const id = Number(r.driverId ?? r.vehicleOwnerId ?? userId);
+
+  const contactNumber = String(
+    userObj.contactNumber ?? r.contactNumber ?? r.contact ?? "N/A"
+  );
+
+  const rawDate =
+    (userObj.deleteRequestDate as string | undefined) ??
+    (r.requestDate as string | undefined) ??
+    (r.createdAt as string | undefined);
+
+  return {
+    id: id || userId,
+    userId: userId || id,
+    name,
+    contactNumber,
+    requestDate: formatDateTime(rawDate),
+    vehicleCount: Number(r.vehicleCount ?? 0),
+    pendingVehicles: Number(r.pendingVehicles ?? 0),
+    editRequestedVehicles: Number(r.editRequestedVehicles ?? 0),
+    approvalPendingVehicles: Number(r.approvalPendingVehicles ?? 0),
+    driverCount: Number(r.driverCount ?? 0),
+    ongoingBids: Number(r.ongoingBids ?? 0),
+    assignedVehicle: Number(r.assignedVehicle ? 1 : 0),
+  };
+}
+
 export function UserDeleteRequestView() {
   const router = useRouter();
   const userProfile = useAppStore((s) => s.userProfile);
-  const [activeTab, setActiveTab] = useState<"vehicle_owner" | "driver">("vehicle_owner");
-  const [owners, setOwners] = useState<DeleteRequestRow[]>([]);
-  const [drivers, setDrivers] = useState<DeleteRequestRow[]>([]);
+  const [activeTab, setActiveTab] = useState<"VEHICLE_OWNER" | "DRIVER">("VEHICLE_OWNER");
+  const [rows, setRows] = useState<DeleteRequestRow[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  const [contactFilter, setContactFilter] = useState("");
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [filterForm] = Form.useForm();
   const [selected, setSelected] = useState<DeleteRequestRow | null>(null);
   const [processing, setProcessing] = useState(false);
 
+  const canList = hasPermission(userProfile, [
+    "account_deletion_request:list_all",
+    "account_deletion_request:update",
+  ]);
   const canUpdate = hasPermission(userProfile, [
     "account_deletion_request:update",
     "account_deletion_request:list_all",
   ]);
 
   const fetchRequests = useCallback(async () => {
+    if (!canList) return;
     try {
-      const [ownerRes, driverRes] = await Promise.all([
-        bffProxy<unknown>("auth/vehicle-owners", {
-          query: { deletionRequested: true },
-        }),
-        bffProxy<unknown>("users/drivers", {
-          query: { deletionRequested: true },
-        }),
-      ]);
-      if (ownerRes.success && ownerRes.data) {
-        const list = unwrapList<unknown>(ownerRes.data, ["vehicleOwners", "data", "items"]).map(
-          normalizeVehicleOwner
-        );
-        setOwners(
-          list.map((o) => ({
-            id: o.vehicleOwnerId,
-            userId: o.userId,
-            name: o.companyName || o.fullName,
-            contactNumber: o.contactNumber,
-            requestDate: formatDateTime(o.createdAt),
-            vehicleCount: o.totalVehicles ?? 0,
-            driverCount: 0,
-            ongoingBids: 0,
-            assignedVehicle: 0,
-          }))
-        );
-      }
-      if (driverRes.success && driverRes.data) {
-        const list = unwrapList<unknown>(driverRes.data, ["drivers", "data", "items"]).map(
-          normalizeDriver
-        );
-        setDrivers(
-          list.map((d) => ({
-            id: d.driverId,
-            userId: d.userId ?? d.driverId,
-            name: d.fullName,
-            contactNumber: d.contactNumber,
-            requestDate: formatDateTime(d.createdAt),
-            vehicleCount: 0,
-            driverCount: 0,
-            ongoingBids: 0,
-            assignedVehicle: d.assignedVehicleId ? 1 : 0,
-          }))
-        );
+      const res = await bffProxy<unknown>("users/delete-requested", {
+        query: {
+          userRole: activeTab,
+          page,
+          limit: pageSize,
+          search: search || undefined,
+          contactNumber: contactFilter || undefined,
+        },
+      });
+      if (res.success && res.data) {
+        const list = unwrapList<unknown>(res.data, [
+          "deleteRequestedVehicleOwner",
+          "deleteRequestedDriver",
+          "vehicleOwners",
+          "drivers",
+          "data",
+          "items",
+        ]).map(mapDeleteRequestRow);
+        setRows(list);
+        setTotal(res.meta?.total ?? extractListTotal(res.data, list.length));
+      } else {
+        message.error(res.error?.message ?? "Failed to load deletion requests.");
       }
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [canList, activeTab, page, pageSize, search, contactFilter]);
 
   useEffect(() => {
     void fetchRequests();
   }, [fetchRequests]);
 
-  const activeRows = activeTab === "vehicle_owner" ? owners : drivers;
-
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return activeRows;
-    return activeRows.filter(
-      (r) => r.name.toLowerCase().includes(q) || r.contactNumber.includes(q)
-    );
-  }, [activeRows, search]);
+    return rows.filter((r) => {
+      if (contactFilter && !r.contactNumber.includes(contactFilter.trim())) return false;
+      if (!q) return true;
+      return r.name.toLowerCase().includes(q) || r.contactNumber.includes(q);
+    });
+  }, [rows, search, contactFilter]);
 
   const hasBlockers = (r: DeleteRequestRow | null) =>
     Boolean(
       r &&
         (r.vehicleCount > 0 ||
+          r.pendingVehicles > 0 ||
+          r.editRequestedVehicles > 0 ||
+          r.approvalPendingVehicles > 0 ||
           r.driverCount > 0 ||
           r.ongoingBids > 0 ||
           r.assignedVehicle > 0)
@@ -127,11 +169,16 @@ export function UserDeleteRequestView() {
   const blockerReason = (r: DeleteRequestRow | null) => {
     if (!r) return "";
     const parts: string[] = [];
-    if (r.vehicleCount > 0) parts.push(`${r.vehicleCount} active vehicle(s)`);
-    if (r.driverCount > 0) parts.push(`${r.driverCount} associated driver(s)`);
-    if (r.ongoingBids > 0) parts.push(`${r.ongoingBids} ongoing bid(s)`);
-    if (r.assignedVehicle > 0) parts.push(`${r.assignedVehicle} assigned vehicle(s)`);
-    return `Cannot approve deletion because this account still has ${parts.join(", ")}. Reject the request instead.`;
+    if (r.vehicleCount > 0) parts.push(`${r.vehicleCount} Vehicle(s)`);
+    if (r.driverCount > 0) parts.push(`${r.driverCount} Associated Driver(s)`);
+    if (r.ongoingBids > 0) parts.push(`${r.ongoingBids} Active/Ongoing Bid(s)`);
+    if (r.assignedVehicle > 0) parts.push(`${r.assignedVehicle} Assigned Vehicle(s)`);
+    if (r.editRequestedVehicles > 0)
+      parts.push(`${r.editRequestedVehicles} Edit Requested Vehicle(s)`);
+    if (r.pendingVehicles > 0) parts.push(`${r.pendingVehicles} Pending Vehicle(s)`);
+    if (r.approvalPendingVehicles > 0)
+      parts.push(`${r.approvalPendingVehicles} Approval Pending Vehicle(s)`);
+    return `This account cannot be deleted because it currently has ${parts.join(", ")}.`;
   };
 
   const handleConfirmAction = async () => {
@@ -142,7 +189,12 @@ export function UserDeleteRequestView() {
       const res = blocked
         ? await bffProxy(`users/reject-deletion/${selected.userId}`, {
             method: "POST",
-            body: { action: "REJECT" },
+            body: {
+              vehicleCount: selected.vehicleCount,
+              driverCount: selected.driverCount,
+              ongoingBids: selected.ongoingBids,
+              assignedVehicle: selected.assignedVehicle,
+            },
           })
         : await bffProxy(`users/${selected.userId}`, {
             method: "DELETE",
@@ -153,11 +205,8 @@ export function UserDeleteRequestView() {
             ? "Deletion request rejected due to active dependencies."
             : "Account permanently deleted."
         );
-        if (activeTab === "vehicle_owner") {
-          setOwners((prev) => prev.filter((o) => o.userId !== selected.userId));
-        } else {
-          setDrivers((prev) => prev.filter((d) => d.userId !== selected.userId));
-        }
+        setRows((prev) => prev.filter((r) => r.userId !== selected.userId));
+        setTotal((t) => Math.max(0, t - 1));
       } else {
         message.error(res.error?.message ?? "Failed to process deletion request.");
       }
@@ -167,53 +216,48 @@ export function UserDeleteRequestView() {
     }
   };
 
-  const handleExport = async () => {
+  const handleExportCsv = () => {
     try {
-      await exportRowsToExcel(
-        filtered.map((r, i) => ({
-          "S.N.": i + 1,
-          Name: r.name,
+      downloadCsv(
+        filtered.map((r) => ({
+          "Full Name": r.name,
           "Contact Number": r.contactNumber,
           "Request Date": r.requestDate,
         })),
-        `deleted_${activeTab}_requests`
+        activeTab === "VEHICLE_OWNER"
+          ? "deleted_vehicle_owner_report"
+          : "deleted_driver_report"
       );
+      message.success("CSV exported.");
     } catch (err) {
       message.warning(err instanceof Error ? err.message : "Export failed");
     }
   };
 
   const columns: ColumnsType<DeleteRequestRow> = [
-    { title: "Name", dataIndex: "name", key: "name" },
+    {
+      title: "Name",
+      dataIndex: "name",
+      key: "name",
+      render: (name: string) => <span style={{ fontWeight: 600 }}>{name}</span>,
+    },
     { title: "Contact Number", dataIndex: "contactNumber", key: "contactNumber" },
     { title: "Request Date", dataIndex: "requestDate", key: "requestDate" },
     {
-      title: "Dependencies",
-      key: "deps",
-      render: (_, r) =>
-        hasBlockers(r) ? (
-          <span style={{ color: "#dd283d", fontSize: 12 }}>
-            {r.vehicleCount ? `${r.vehicleCount} vehicles ` : ""}
-            {r.assignedVehicle ? `${r.assignedVehicle} assigned ` : ""}
-          </span>
-        ) : (
-          <span style={{ color: "#1a9c46", fontSize: 12 }}>Clear</span>
-        ),
-    },
-    {
       title: "Action",
       key: "action",
-      width: 220,
+      width: 230,
       render: (_, r) => (
-        <Space>
+        <Space size={4}>
           <Button
             type="text"
             size="small"
             icon={<EyeOutlined />}
+            style={{ color: "#F37847", fontWeight: 600 }}
             onClick={() =>
               router.push(
-                activeTab === "vehicle_owner"
-                  ? `/vehicle-owner/details/${r.id}`
+                activeTab === "VEHICLE_OWNER"
+                  ? `/vehicle-owner/details/${r.userId}?page=1`
                   : `/driver/details/${r.id}`
               )
             }
@@ -227,7 +271,7 @@ export function UserDeleteRequestView() {
               danger={!hasBlockers(r)}
               onClick={() => setSelected(r)}
             >
-              Review Request
+              Approve Request
             </Button>
           )}
         </Space>
@@ -235,23 +279,33 @@ export function UserDeleteRequestView() {
     },
   ];
 
+  if (!canList) {
+    return (
+      <AccessRestrictedCard subtitle="You do not have permission (account_deletion_request:list_all) to view deletion requests." />
+    );
+  }
+
   return (
     <div>
       <PageHeader
         title="User Deletion Requests"
-        subtitle="Review and verify open vehicle, driver, or bid dependencies before account deletion"
-        breadcrumbs={[{ title: "Dashboard", href: "/" }, { title: "Deletion Requests" }]}
+        subtitle="View and manage delete requested users."
+        breadcrumbs={[{ title: "Dashboard", href: "/" }, { title: "User Deletion Requests" }]}
       />
 
       <Tabs
         activeKey={activeTab}
         onChange={(k) => {
-          setActiveTab(k as "vehicle_owner" | "driver");
+          setLoading(true);
+          setActiveTab(k as "VEHICLE_OWNER" | "DRIVER");
+          setPage(1);
           setSearch("");
+          setContactFilter("");
+          filterForm.resetFields();
         }}
         items={[
-          { key: "vehicle_owner", label: "Vehicle Owner" },
-          { key: "driver", label: "Driver" },
+          { key: "VEHICLE_OWNER", label: "Vehicle Owner" },
+          { key: "DRIVER", label: "Driver" },
         ]}
       />
 
@@ -260,28 +314,67 @@ export function UserDeleteRequestView() {
         columns={columns}
         dataSource={filtered}
         loading={loading}
+        page={page}
+        pageSize={pageSize}
+        total={search || contactFilter ? filtered.length : total}
+        onPageChange={(p, s) => {
+          setLoading(true);
+          setPage(p);
+          setPageSize(s);
+        }}
         searchValue={search}
         searchPlaceholder="Search by name or contact..."
-        onSearchChange={setSearch}
-        onRefresh={() => void fetchRequests()}
+        onSearchChange={(val) => {
+          setSearch(val);
+          setPage(1);
+        }}
+        activeFilterCount={contactFilter ? 1 : 0}
+        onOpenFilter={() => setFilterOpen(true)}
+        onRefresh={() => {
+          setLoading(true);
+          void fetchRequests();
+        }}
         toolbarExtra={
-          <Button icon={<DownloadOutlined />} onClick={() => void handleExport()}>
-            Export Excel
+          <Button icon={<DownloadOutlined />} onClick={handleExportCsv}>
+            Export CSV
           </Button>
         }
       />
 
+      <FilterDrawer
+        open={filterOpen}
+        title="Filter Deletion Requests"
+        onClose={() => setFilterOpen(false)}
+        onApply={() => {
+          setContactFilter(filterForm.getFieldValue("contactNumber") ?? "");
+          setPage(1);
+          setFilterOpen(false);
+        }}
+        onReset={() => {
+          filterForm.resetFields();
+          setContactFilter("");
+          setPage(1);
+          setFilterOpen(false);
+        }}
+      >
+        <Form form={filterForm} layout="vertical">
+          <Form.Item name="contactNumber" label="Contact Number">
+            <Input placeholder="Filter by contact number" />
+          </Form.Item>
+        </Form>
+      </FilterDrawer>
+
       <ConfirmModal
         open={Boolean(selected)}
-        title={hasBlockers(selected) ? "Reject Deletion Request" : "Approve Account Deletion"}
+        title={hasBlockers(selected) ? "Confirm Reject" : "Confirm Delete"}
         description={
           hasBlockers(selected) ? (
             <Alert type="warning" showIcon message={blockerReason(selected)} />
           ) : (
-            `Are you sure you want to permanently delete ${selected?.name}'s account?`
+            "Are you sure you want to delete this account?"
           )
         }
-        confirmText={hasBlockers(selected) ? "Reject Request" : "Accept & Delete"}
+        confirmText={hasBlockers(selected) ? "Reject Request" : "Accept Request"}
         danger={!hasBlockers(selected)}
         loading={processing}
         onConfirm={() => void handleConfirmAction()}

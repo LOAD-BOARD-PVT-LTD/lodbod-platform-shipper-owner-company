@@ -10,6 +10,7 @@ import {
   UserOutlined,
 } from "@ant-design/icons";
 import {
+  Alert,
   Button,
   Form,
   Input,
@@ -27,6 +28,7 @@ import { hasPermission, isVehicleOwner } from "@/core/auth/rbac";
 import type { BidItemDto, VehicleDto } from "@/core/contracts/domain";
 import { useAppStore } from "@/core/store/useAppStore";
 import { color } from "@/core/theme/tokens";
+import { appMessage as message } from "@/core/theme/feedback";
 import ConfirmModal from "@/features/shared/components/ConfirmModal";
 import DataTable from "@/features/shared/components/DataTable";
 import FilterDrawer from "@/features/shared/components/FilterDrawer";
@@ -35,7 +37,6 @@ import StatusTag from "@/features/shared/components/StatusTag";
 import { bffProxy } from "@/features/shared/utils/bffClient";
 import { unwrapList } from "@/features/users-roles/utils";
 import { formatNpr } from "./constants";
-import { appMessage as message } from "@/core/theme/feedback";
 import {
   extractListTotal,
   formatScheduleWindow,
@@ -44,13 +45,13 @@ import {
   type NormalizedRequestOrderRow,
 } from "./orderUtils";
 
-type ShipperTabKey = "active" | "accepted" | "drafts" | "expired";
-type OwnerTabKey = "available" | "my_bids";
+type ShipperTabKey = "active" | "accepted" | "approval_pending" | "drafts";
+type OwnerTabKey = "new" | "accepted" | "rejected" | "cancelled";
 
 const SHIPPER_TAB_STATUS_QUERY: Record<Exclude<ShipperTabKey, "drafts">, string> = {
   active: "created,bidding_in_progress,canceled_by_vehicle_owner",
   accepted: "bidding_accepted,acknowledge_pending_of_bidder,acknowledge_pending_of_shipper",
-  expired: "expired",
+  approval_pending: "approval_pending",
 };
 
 export function OrdersDashboardView() {
@@ -67,9 +68,10 @@ export function OrdersDashboardView() {
   const canReprocess = hasPermission(userProfile, "bid_request:update");
 
   const [shipperTab, setShipperTab] = useState<ShipperTabKey>("active");
-  const [ownerTab, setOwnerTab] = useState<OwnerTabKey>("available");
+  const [ownerTab, setOwnerTab] = useState<OwnerTabKey>("new");
 
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [rows, setRows] = useState<NormalizedRequestOrderRow[]>([]);
   const [drafts, setDrafts] = useState<NormalizedRequestOrderRow[]>([]);
   const [ownerBids, setOwnerBids] = useState<BidItemDto[]>([]);
@@ -97,24 +99,46 @@ export function OrdersDashboardView() {
   const [bidForm] = Form.useForm();
 
   const fetchTabData = useCallback(async () => {
-    if (ownerMode) {
-      const [availRes, bidsRes, vehRes] = await Promise.all([
-        bffProxy<unknown>("order/bid-request/new", { query: { page, limit: pageSize } }),
+    try {
+      if (ownerMode) {
+      const ownerEndpoint =
+        ownerTab === "new"
+          ? "order/bid-request/new"
+          : ownerTab === "accepted"
+          ? "order/bid-request/accepted"
+          : ownerTab === "rejected"
+          ? "order/bid-request/rejected"
+          : "order/bids";
+
+      const [reqRes, bidsRes, vehRes] = await Promise.all([
+        bffProxy<unknown>(ownerEndpoint, { query: { page, limit: pageSize } }),
         bffProxy<unknown>("order/bids", { query: { page, limit: pageSize } }),
         bffProxy<unknown>("vehicle", { query: { page: 1, limit: 100 } }),
       ]);
-      const availRows = availRes.success && availRes.data ? normalizeRequestOrderList(availRes.data) : [];
-      const bidsList = bidsRes.success && bidsRes.data ? unwrapList<BidItemDto>(bidsRes.data, ["items", "bids"]) : [];
-      const vehList = vehRes.success && vehRes.data ? unwrapList<VehicleDto>(vehRes.data, ["items", "vehicles"]) : [];
+      const reqRows =
+        reqRes.success && reqRes.data ? normalizeRequestOrderList(reqRes.data) : [];
+      const bidsList =
+        bidsRes.success && bidsRes.data
+          ? unwrapList<BidItemDto>(bidsRes.data, ["items", "bids", "data"])
+          : [];
+      const vehList =
+        vehRes.success && vehRes.data
+          ? unwrapList<VehicleDto>(vehRes.data, ["items", "vehicles", "data"])
+          : [];
+
+      const failedRes = ownerTab === "cancelled" ? (!bidsRes.success ? bidsRes : null) : (!reqRes.success ? reqRes : null);
       return {
         kind: "owner" as const,
-        rows: availRows,
+        rows: reqRows,
         total:
-          ownerTab === "available"
-            ? availRes.meta?.total ?? extractListTotal(availRes.data, availRows.length)
-            : bidsRes.meta?.total ?? extractListTotal(bidsRes.data, bidsList.length),
+          ownerTab === "cancelled"
+            ? bidsList.filter((b) => b.status.toUpperCase().includes("CANCEL")).length
+            : reqRes.meta?.total ?? extractListTotal(reqRes.data, reqRows.length),
         bids: bidsList,
         vehicles: vehList,
+        errorMsg: failedRes
+          ? failedRes.error?.message ?? "Failed to load bid requests."
+          : null,
       };
     }
 
@@ -122,11 +146,21 @@ export function OrdersDashboardView() {
       const draftsRes = await bffProxy<unknown>("order", {
         query: { status: "draft", page, limit: pageSize },
       });
-      const draftRows = draftsRes.success && draftsRes.data ? normalizeRequestOrderList(draftsRes.data) : [];
+      if (!draftsRes.success) {
+        return {
+          kind: "drafts" as const,
+          drafts: [],
+          total: 0,
+          errorMsg: draftsRes.error?.message ?? "Failed to load draft requests.",
+        };
+      }
+      const draftRows =
+        draftsRes.data ? normalizeRequestOrderList(draftsRes.data) : [];
       return {
         kind: "drafts" as const,
         drafts: draftRows,
         total: draftsRes.meta?.total ?? extractListTotal(draftsRes.data, draftRows.length),
+        errorMsg: null,
       };
     }
 
@@ -137,18 +171,37 @@ export function OrdersDashboardView() {
         limit: pageSize,
       },
     });
-    const list = reqRes.success && reqRes.data ? normalizeRequestOrderList(reqRes.data) : [];
+    if (!reqRes.success) {
+      return {
+        kind: "requests" as const,
+        rows: [],
+        total: 0,
+        errorMsg: reqRes.error?.message ?? "Failed to load requests.",
+      };
+    }
+    const list = reqRes.data ? normalizeRequestOrderList(reqRes.data) : [];
     return {
       kind: "requests" as const,
       rows: list,
       total: reqRes.meta?.total ?? extractListTotal(reqRes.data, list.length),
+      errorMsg: null,
     };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to load requests.";
+      return ownerMode
+        ? { kind: "owner" as const, rows: [], total: 0, bids: [], vehicles: [], errorMsg: msg }
+        : shipperTab === "drafts"
+        ? { kind: "drafts" as const, drafts: [], total: 0, errorMsg: msg }
+        : { kind: "requests" as const, rows: [], total: 0, errorMsg: msg };
+    }
   }, [ownerMode, ownerTab, shipperTab, statusFilter, page, pageSize]);
 
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
       const result = await fetchTabData();
+      setErrorMsg(result.errorMsg);
+      if (result.errorMsg) message.error(result.errorMsg);
       if (result.kind === "owner") {
         setRows(result.rows);
         setOwnerBids(result.bids);
@@ -171,6 +224,8 @@ export function OrdersDashboardView() {
     fetchTabData()
       .then((result) => {
         if (!active) return;
+        setErrorMsg(result.errorMsg);
+        if (result.errorMsg) message.error(result.errorMsg);
         if (result.kind === "owner") {
           setRows(result.rows);
           setOwnerBids(result.bids);
@@ -216,7 +271,7 @@ export function OrdersDashboardView() {
     try {
       if (cancelTarget.type === "order") {
         const res = await bffProxy(`order/${cancelTarget.id}`, {
-          method: "PUT",
+          method: "DELETE",
           body: { status: "CANCELLED" },
         });
         if (res.success) {
@@ -226,9 +281,9 @@ export function OrdersDashboardView() {
           message.error(res.error?.message ?? "Failed to cancel order");
         }
       } else {
-        const res = await bffProxy("order/bids", {
-          method: "PUT",
-          body: { bidId: cancelTarget.id, status: "CANCELLED" },
+        const res = await bffProxy("order/bid-request/cancel", {
+          method: "POST",
+          body: { bidRequestId: cancelTarget.id, bidId: cancelTarget.id },
         });
         if (res.success) {
           message.success("Bid cancelled");
@@ -256,9 +311,11 @@ export function OrdersDashboardView() {
         method: "POST",
         body: {
           bidRequestId: bidModalReq.bidRequestId,
+          vehicleSpecificationId: bidModalReq.vehicleSpecificationId,
           orderId: bidModalReq.orderId,
           vehicleId: values.vehicleId,
           vehicleNumber: selectedVehicle?.vehicleNumber ?? "",
+          biddingFare: values.bidAmount,
           bidAmount: values.bidAmount,
           remarks: values.remarks ?? "",
         },
@@ -306,6 +363,10 @@ export function OrdersDashboardView() {
   const filteredOwnerBids = useMemo(() => {
     const q = search.trim().toLowerCase();
     return ownerBids.filter((b) => {
+      if (ownerTab === "cancelled") {
+        const st = b.status.toUpperCase();
+        if (!st.includes("CANCEL")) return false;
+      }
       if (statusFilter && b.status.toUpperCase() !== statusFilter.toUpperCase()) return false;
       if (!q) return true;
       return (
@@ -314,7 +375,7 @@ export function OrdersDashboardView() {
         String(b.bidRequestId).includes(q)
       );
     });
-  }, [ownerBids, statusFilter, search]);
+  }, [ownerBids, ownerTab, statusFilter, search]);
 
   const renderBidsBadge = (cnt: number) => (
     <div
@@ -340,7 +401,7 @@ export function OrdersDashboardView() {
     </div>
   );
 
-  // Exact 12 production columns for Super Admin / Shipper Requests & Bids
+  // Exact 12 live columns for Requests and Bids
   const requestAndBidColumns: ColumnsType<NormalizedRequestOrderRow> = [
     {
       title: "Need Number",
@@ -419,13 +480,22 @@ export function OrdersDashboardView() {
                 type="link"
                 onClick={() =>
                   router.push(
-                    lowerStatus === "expired"
+                    isExpired
                       ? `/orders/expired-request/${specId}`
                       : `/orders/bid-requests/${specId}`
                   )
                 }
               >
                 View
+              </Button>
+            )}
+            {isExpired && (
+              <Button
+                size="small"
+                type="link"
+                onClick={() => router.push(`/orders/expired-request/${specId}`)}
+              >
+                Expired
               </Button>
             )}
             {isExpired && canReprocess && (
@@ -607,16 +677,18 @@ export function OrdersDashboardView() {
       fixed: "right",
       render: (_, r) => (
         <Space>
-          <Button
-            size="small"
-            type="primary"
-            onClick={() => {
-              setBidModalReq(r);
-              bidForm.setFieldsValue({ bidAmount: r.bestBidPrice ?? undefined });
-            }}
-          >
-            Place Bid
-          </Button>
+          {ownerTab === "new" && (
+            <Button
+              size="small"
+              type="primary"
+              onClick={() => {
+                setBidModalReq(r);
+                bidForm.setFieldsValue({ bidAmount: r.bestBidPrice ?? undefined });
+              }}
+            >
+              Place Bid
+            </Button>
+          )}
           <Button
             size="small"
             onClick={() =>
@@ -625,7 +697,7 @@ export function OrdersDashboardView() {
               )
             }
           >
-            Details
+            View
           </Button>
         </Space>
       ),
@@ -675,7 +747,7 @@ export function OrdersDashboardView() {
             type="link"
             onClick={() => router.push(`/orders/bid-details/${r.bidId}`)}
           >
-            View Details
+            View
           </Button>
           {r.status === "PENDING" && (
             <Button
@@ -715,13 +787,16 @@ export function OrdersDashboardView() {
   return (
     <div>
       <PageHeader
-        title={ownerMode ? "Available Loads & My Bids" : "Requests & Bids"}
+        title={ownerMode ? "Bids" : "Requests & Bids"}
         subtitle={
           ownerMode
-            ? "Browse open shipper load requests, submit competitive freight bids, and track bid statuses."
-            : "Create freight requests, review carrier bids, and manage active or draft orders."
+            ? "View all request & bids details."
+            : "View your request details."
         }
-        breadcrumbs={[{ title: "Dashboard", href: "/" }, { title: "Requests & Bids" }]}
+        breadcrumbs={[
+          { title: "Dashboard", href: "/" },
+          { title: ownerMode ? "Bids" : "Requests & Bids" },
+        ]}
         extra={
           !ownerMode &&
           canCreate && (
@@ -730,7 +805,7 @@ export function OrdersDashboardView() {
                 icon={<UploadOutlined />}
                 onClick={() => router.push("/orders/create/csv")}
               >
-                Bulk CSV / Excel
+                Via CSV file
               </Button>
               <Button
                 icon={<TableOutlined />}
@@ -743,12 +818,27 @@ export function OrdersDashboardView() {
                 icon={<PlusOutlined />}
                 onClick={() => router.push("/orders/create")}
               >
-                Create New Request
+                + Create New Request
               </Button>
             </Space>
           )
         }
       />
+
+      {errorMsg && (
+        <Alert
+          type="error"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message="Unable to load requests"
+          description={errorMsg}
+          action={
+            <Button size="small" onClick={() => void loadData()}>
+              Retry
+            </Button>
+          }
+        />
+      )}
 
       {ownerMode ? (
         <Tabs
@@ -759,8 +849,8 @@ export function OrdersDashboardView() {
           }}
           items={[
             {
-              key: "available",
-              label: `Available Load Requests (${filteredRows.length})`,
+              key: "new",
+              label: "New",
               children: (
                 <DataTable<NormalizedRequestOrderRow>
                   rowKey="rowKey"
@@ -773,14 +863,42 @@ export function OrdersDashboardView() {
               ),
             },
             {
-              key: "my_bids",
-              label: `My Submitted Bids (${filteredOwnerBids.length})`,
+              key: "accepted",
+              label: "Accepted",
+              children: (
+                <DataTable<NormalizedRequestOrderRow>
+                  rowKey="rowKey"
+                  columns={ownerLoadColumns}
+                  dataSource={filteredRows}
+                  total={search.trim() ? filteredRows.length : total}
+                  searchPlaceholder="Search need no., request no., route, vehicle..."
+                  {...commonTableProps}
+                />
+              ),
+            },
+            {
+              key: "rejected",
+              label: "Rejected",
+              children: (
+                <DataTable<NormalizedRequestOrderRow>
+                  rowKey="rowKey"
+                  columns={ownerLoadColumns}
+                  dataSource={filteredRows}
+                  total={search.trim() ? filteredRows.length : total}
+                  searchPlaceholder="Search need no., request no., route, vehicle..."
+                  {...commonTableProps}
+                />
+              ),
+            },
+            {
+              key: "cancelled",
+              label: "Cancelled",
               children: (
                 <DataTable<BidItemDto>
                   rowKey="bidId"
                   columns={ownerBidColumns}
                   dataSource={filteredOwnerBids}
-                  total={search.trim() ? filteredOwnerBids.length : total}
+                  total={filteredOwnerBids.length}
                   searchPlaceholder="Search by vehicle number or bid..."
                   {...commonTableProps}
                   scrollX={900}
@@ -835,6 +953,20 @@ export function OrdersDashboardView() {
               ),
             },
             {
+              key: "approval_pending",
+              label: "Approval Pending",
+              children: (
+                <DataTable<NormalizedRequestOrderRow>
+                  rowKey="rowKey"
+                  columns={requestAndBidColumns}
+                  dataSource={filteredRows}
+                  total={search.trim() ? filteredRows.length : total}
+                  searchPlaceholder="Search need no., request no., pickup, drop..."
+                  {...commonTableProps}
+                />
+              ),
+            },
+            {
               key: "drafts",
               label: "Request Drafts",
               children: (
@@ -846,20 +978,6 @@ export function OrdersDashboardView() {
                   searchPlaceholder="Search need no., pickup, drop, created by..."
                   {...commonTableProps}
                   scrollX={1100}
-                />
-              ),
-            },
-            {
-              key: "expired",
-              label: "Expired Requests",
-              children: (
-                <DataTable<NormalizedRequestOrderRow>
-                  rowKey="rowKey"
-                  columns={requestAndBidColumns}
-                  dataSource={filteredRows}
-                  total={search.trim() ? filteredRows.length : total}
-                  searchPlaceholder="Search need no., request no., pickup, drop..."
-                  {...commonTableProps}
                 />
               ),
             },
@@ -893,6 +1011,7 @@ export function OrdersDashboardView() {
                 { value: "bidding_in_progress", label: "Bidding In Progress" },
                 { value: "canceled_by_vehicle_owner", label: "Canceled By Vehicle Owner" },
                 { value: "bidding_accepted", label: "Bidding Accepted" },
+                { value: "approval_pending", label: "Approval Pending" },
                 { value: "payment_accepted", label: "Payment Accepted" },
                 { value: "order_in_progress", label: "Order In Progress" },
                 { value: "expired", label: "Expired" },

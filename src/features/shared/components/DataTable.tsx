@@ -2,9 +2,10 @@
 
 import React from "react";
 import { FilterOutlined, ReloadOutlined, SearchOutlined } from "@ant-design/icons";
-import { Button, Card, Input, Space, Table } from "antd";
+import { Badge, Button, Card, Input, Space, Table } from "antd";
 import type { TablePaginationConfig, TableProps } from "antd/es/table";
-import { color } from "@/core/theme/tokens";
+import { color, elevation } from "@/core/theme/tokens";
+import EmptyState from "./EmptyState";
 
 export interface DataTableProps<T extends object> {
   rowKey: keyof T | ((record: T) => React.Key);
@@ -19,9 +20,11 @@ export interface DataTableProps<T extends object> {
   searchPlaceholder?: string;
   onSearchChange?: (value: string) => void;
   onOpenFilter?: () => void;
+  activeFilterCount?: number;
   onRefresh?: () => void;
   toolbarExtra?: React.ReactNode;
   scrollX?: number | true;
+  stickyHeader?: boolean;
   onRow?: TableProps<T>["onRow"];
 }
 
@@ -38,9 +41,11 @@ export function DataTable<T extends object>({
   searchPlaceholder = "Search...",
   onSearchChange,
   onOpenFilter,
+  activeFilterCount = 0,
   onRefresh,
   toolbarExtra,
   scrollX = 900,
+  stickyHeader = false,
   onRow,
 }: DataTableProps<T>) {
   const paginationConfig: TablePaginationConfig | false = onPageChange
@@ -49,6 +54,7 @@ export function DataTable<T extends object>({
         pageSize,
         total: total ?? dataSource.length,
         showSizeChanger: true,
+        showQuickJumper: (total ?? dataSource.length) > pageSize,
         pageSizeOptions: ["10", "20", "50"],
         showTotal: (t, range) => `${range[0]}-${range[1]} of ${t}`,
         onChange: (nextPage, nextSize) => onPageChange(nextPage, nextSize),
@@ -62,9 +68,10 @@ export function DataTable<T extends object>({
     <Card
       styles={{ body: { padding: 16 } }}
       style={{
-        borderRadius: 10,
+        borderRadius: 12,
         borderColor: color.BORDER_GREY,
-        boxShadow: "0 1px 3px rgba(16, 24, 40, 0.06)",
+        boxShadow: elevation.CARD_SHADOW,
+        backgroundColor: color.WHITE,
       }}
     >
       {(onSearchChange || onOpenFilter || onRefresh || toolbarExtra) && (
@@ -78,21 +85,23 @@ export function DataTable<T extends object>({
             marginBottom: 16,
           }}
         >
-          <Space wrap>
+          <Space wrap size={[8, 8]}>
             {onSearchChange && (
               <Input
                 allowClear
                 value={searchValue}
                 onChange={(e) => onSearchChange(e.target.value)}
-                prefix={<SearchOutlined style={{ color: color.LIGHT_GRAY }} />}
+                prefix={<SearchOutlined style={{ color: color.CONTENT }} />}
                 placeholder={searchPlaceholder}
-                style={{ width: 260 }}
+                style={{ width: 260, maxWidth: "100%" }}
               />
             )}
             {onOpenFilter && (
-              <Button icon={<FilterOutlined />} onClick={onOpenFilter}>
-                Filters
-              </Button>
+              <Badge count={activeFilterCount} size="small" color={color.PRIMARY}>
+                <Button icon={<FilterOutlined />} onClick={onOpenFilter}>
+                  Filters
+                </Button>
+              </Badge>
             )}
             {onRefresh && (
               <Button icon={<ReloadOutlined />} onClick={onRefresh}>
@@ -100,7 +109,7 @@ export function DataTable<T extends object>({
               </Button>
             )}
           </Space>
-          {toolbarExtra && <Space wrap>{toolbarExtra}</Space>}
+          {toolbarExtra && <Space wrap size={[8, 8]}>{toolbarExtra}</Space>}
         </div>
       )}
 
@@ -111,6 +120,8 @@ export function DataTable<T extends object>({
         loading={loading}
         pagination={paginationConfig}
         scroll={{ x: scrollX }}
+        sticky={stickyHeader}
+        locale={{ emptyText: <EmptyState /> }}
         onRow={onRow}
       />
     </Card>

@@ -4,63 +4,71 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   DeleteOutlined,
   EditOutlined,
-  EyeOutlined,
-  PlusOutlined } from "@ant-design/icons";
-import { Button,
-  Space,
-  Typography,
-} from "antd";
+  PlusOutlined,
+} from "@ant-design/icons";
+import { Button, Form, Input, Space, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { color } from "@/core/theme/tokens";
+import { hasPermission } from "@/core/auth/rbac";
+import { useAppStore } from "@/core/store/useAppStore";
+import { appMessage as message } from "@/core/theme/feedback";
 import ConfirmModal from "@/features/shared/components/ConfirmModal";
 import DataTable from "@/features/shared/components/DataTable";
+import FilterDrawer from "@/features/shared/components/FilterDrawer";
 import PageHeader from "@/features/shared/components/PageHeader";
-import StatusTag from "@/features/shared/components/StatusTag";
 import { unwrapList } from "@/features/users-roles/utils";
 import { fleetApi } from "../../api/fleetApi";
 import {
   normalizeVehicleType,
   type NormalizedVehicleType,
 } from "../../api/fleetNormalizers";
-import { appMessage as message } from "@/core/theme/feedback";
 
 export function VehicleTypeListView() {
   const router = useRouter();
+  const userProfile = useAppStore((s) => s.userProfile);
   const [types, setTypes] = useState<NormalizedVehicleType[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [draftCategory, setDraftCategory] = useState("");
+  const [appliedCategory, setAppliedCategory] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<NormalizedVehicleType | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  const canCreate =
+    Boolean(userProfile) && hasPermission(userProfile, "vehicle_type:create");
+  const canUpdate =
+    Boolean(userProfile) && hasPermission(userProfile, "vehicle_type:update");
+  const canDelete =
+    Boolean(userProfile) && hasPermission(userProfile, "vehicle_type:delete");
+
+  const fetchTypes = useCallback(async () => {
+    const res = await fleetApi.listVehicleTypes({ page: 1, limit: 100 });
+    if (res.success && res.data) {
+      return unwrapList<unknown>(res.data, ["items", "vehicleTypes", "data"]).map(
+        normalizeVehicleType
+      );
+    }
+    return null;
+  }, []);
 
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fleetApi.listVehicleTypes({ page: 1, limit: 100 });
-      if (res.success && res.data) {
-        setTypes(
-          unwrapList<unknown>(res.data, ["items", "vehicleTypes", "data"]).map(
-            normalizeVehicleType
-          )
-        );
-      }
+      const list = await fetchTypes();
+      if (list) setTypes(list);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [fetchTypes]);
 
   useEffect(() => {
     let active = true;
     (async () => {
       try {
-        const res = await fleetApi.listVehicleTypes({ page: 1, limit: 100 });
-        if (active && res.success && res.data) {
-          setTypes(
-            unwrapList<unknown>(res.data, ["items", "vehicleTypes", "data"]).map(
-              normalizeVehicleType
-            )
-          );
-        }
+        const list = await fetchTypes();
+        if (active && list) setTypes(list);
       } finally {
         if (active) setLoading(false);
       }
@@ -68,17 +76,20 @@ export function VehicleTypeListView() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [fetchTypes]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return types;
-    return types.filter(
-      (t) =>
+    const fc = appliedCategory.trim().toLowerCase();
+    return types.filter((t) => {
+      if (fc && !(t.categoryName ?? "").toLowerCase().includes(fc)) return false;
+      if (!q) return true;
+      return (
         t.name.toLowerCase().includes(q) ||
         (t.categoryName ?? "").toLowerCase().includes(q)
-    );
-  }, [types, search]);
+      );
+    });
+  }, [types, search, appliedCategory]);
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
@@ -86,7 +97,7 @@ export function VehicleTypeListView() {
     try {
       const res = await fleetApi.deleteVehicleType(deleteTarget.vehicleTypeId);
       if (res.success) {
-        message.success("Vehicle type deleted");
+        message.success("Vehicle type deleted successfully");
         setDeleteTarget(null);
         await loadData();
       } else {
@@ -108,7 +119,11 @@ export function VehicleTypeListView() {
       title: "Type Name",
       dataIndex: "name",
       key: "name",
-      render: (val: string) => <Typography.Text strong>{val}</Typography.Text>,
+      render: (val: string, r) => (
+        <Link href={`/vehicle-type/details/${r.vehicleTypeId}`}>
+          <Typography.Text strong>{val}</Typography.Text>
+        </Link>
+      ),
     },
     {
       title: "No. of Tires",
@@ -122,51 +137,56 @@ export function VehicleTypeListView() {
         r.capacity !== undefined ? `${r.capacity} ${r.unitName || "Ton"}` : "—",
     },
     {
-      title: "Dimension (L × B × H)",
-      key: "dims",
-      render: (_, r) =>
-        r.lengthFt && r.widthFt && r.heightFt
-          ? `${r.lengthFt} × ${r.widthFt} × ${r.heightFt} ft`
-          : "—",
+      title: "Dimension",
+      key: "dimension",
+      children: [
+        {
+          title: "Length",
+          key: "length",
+          render: (_, r) =>
+            r.lengthFt !== undefined ? `${r.lengthFt} ${r.dimensionUnitName || "ft"}` : "—",
+        },
+        {
+          title: "Breadth",
+          key: "breadth",
+          render: (_, r) =>
+            r.widthFt !== undefined ? `${r.widthFt} ${r.dimensionUnitName || "ft"}` : "—",
+        },
+        {
+          title: "Height",
+          key: "height",
+          render: (_, r) =>
+            r.heightFt !== undefined ? `${r.heightFt} ${r.dimensionUnitName || "ft"}` : "—",
+        },
+      ],
     },
     {
-      title: "Status",
-      dataIndex: "status",
-      key: "status",
-      render: (val?: string) => <StatusTag status={val || "ACTIVE"} />,
-    },
-    {
-      title: "Actions",
+      title: "Action",
       key: "actions",
-      width: 220,
+      width: 180,
       render: (_, r) => (
         <Space size={4}>
-          <Button
-            type="link"
-            size="small"
-            icon={<EyeOutlined />}
-            style={{ color: color.PRIMARY, fontWeight: 600 }}
-            onClick={() => router.push(`/vehicle-type/details/${r.vehicleTypeId}`)}
-          >
-            View
-          </Button>
-          <Button
-            type="link"
-            size="small"
-            icon={<EditOutlined />}
-            onClick={() => router.push(`/vehicle-type/edit/${r.vehicleTypeId}`)}
-          >
-            Edit
-          </Button>
-          <Button
-            type="link"
-            size="small"
-            danger
-            icon={<DeleteOutlined />}
-            onClick={() => setDeleteTarget(r)}
-          >
-            Delete
-          </Button>
+          {canUpdate && (
+            <Button
+              type="link"
+              size="small"
+              icon={<EditOutlined />}
+              onClick={() => router.push(`/vehicle-type/edit/${r.vehicleTypeId}`)}
+            >
+              Edit
+            </Button>
+          )}
+          {canDelete && (
+            <Button
+              type="link"
+              size="small"
+              danger
+              icon={<DeleteOutlined />}
+              onClick={() => setDeleteTarget(r)}
+            >
+              Delete
+            </Button>
+          )}
         </Space>
       ),
     },
@@ -175,17 +195,19 @@ export function VehicleTypeListView() {
   return (
     <div>
       <PageHeader
-        title="Vehicle Types"
-        subtitle="Configure payload capacities, axle counts, and cargo box dimensions"
-        breadcrumbs={[{ title: "Dashboard", href: "/" }, { title: "Vehicle Types" }]}
+        title="Vehicle Type"
+        subtitle="Track, manage and create vehicle type."
+        breadcrumbs={[{ title: "Dashboard", href: "/" }, { title: "Vehicle Type" }]}
         extra={
-          <Button
-            type="primary"
-            icon={<PlusOutlined />}
-            onClick={() => router.push("/vehicle-type/create")}
-          >
-            Create Vehicle Type
-          </Button>
+          canCreate ? (
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
+              onClick={() => router.push("/vehicle-type/create")}
+            >
+              + Create New Vehicle Type
+            </Button>
+          ) : undefined
         }
       />
 
@@ -197,8 +219,35 @@ export function VehicleTypeListView() {
         searchValue={search}
         searchPlaceholder="Search vehicle types..."
         onSearchChange={setSearch}
+        onOpenFilter={() => setFilterOpen(true)}
+        activeFilterCount={appliedCategory ? 1 : 0}
         onRefresh={() => void loadData()}
       />
+
+      <FilterDrawer
+        open={filterOpen}
+        title="Filter Vehicle Type"
+        onClose={() => setFilterOpen(false)}
+        onApply={() => {
+          setAppliedCategory(draftCategory);
+          setFilterOpen(false);
+        }}
+        onReset={() => {
+          setDraftCategory("");
+          setAppliedCategory("");
+          setFilterOpen(false);
+        }}
+      >
+        <Form layout="vertical">
+          <Form.Item label="Vehicle Category">
+            <Input
+              placeholder="Filter by category..."
+              value={draftCategory}
+              onChange={(e) => setDraftCategory(e.target.value)}
+            />
+          </Form.Item>
+        </Form>
+      </FilterDrawer>
 
       <ConfirmModal
         open={Boolean(deleteTarget)}

@@ -1,25 +1,21 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  DownloadOutlined } from "@ant-design/icons";
-import { Button,
-  Tabs,
-  Tag,
-} from "antd";
+import { DownloadOutlined } from "@ant-design/icons";
+import { Button, Form, Select, Tabs, Tag } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import type { PaymentTransactionDto } from "@/core/contracts/domain";
+import { appMessage as message } from "@/core/theme/feedback";
 import DataTable from "@/features/shared/components/DataTable";
+import FilterDrawer from "@/features/shared/components/FilterDrawer";
 import PageHeader from "@/features/shared/components/PageHeader";
 import { bffProxy } from "@/features/shared/utils/bffClient";
 import { exportRowsToExcel } from "@/features/shared/utils/exportExcel";
 import { formatDateTime, unwrapList } from "@/features/users-roles/utils";
-import { appMessage as message } from "@/core/theme/feedback";
 
 interface CommissionReportRow {
   commissionReportId: number;
   paymentBy: string;
-  commissionType: "PERCENTAGE" | "FLAT";
+  commissionType: string;
   paymentType: string;
   paymentPartner: string;
   totalAmount: number;
@@ -28,43 +24,81 @@ interface CommissionReportRow {
   createdAt: string;
 }
 
+function normalizeCommissionRow(raw: unknown, idx: number): CommissionReportRow {
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const paymentByObj =
+    o.paymentBy && typeof o.paymentBy === "object"
+      ? (o.paymentBy as Record<string, unknown>)
+      : null;
+  const paymentBy = paymentByObj
+    ? [paymentByObj.firstName, paymentByObj.middleName, paymentByObj.lastName]
+        .filter(Boolean)
+        .join(" ") || "N/A"
+    : String(o.paymentBy ?? o.payerName ?? "LODBOD Member");
+
+  const partnerObj =
+    o.paymentPartner && typeof o.paymentPartner === "object"
+      ? (o.paymentPartner as Record<string, unknown>)
+      : null;
+  const paymentPartner = partnerObj
+    ? String(partnerObj.partnerName ?? "Connect IPS")
+    : String(o.paymentPartner ?? o.partner ?? "Connect IPS");
+
+  const gatewayPayment =
+    o.gatewayPayment && typeof o.gatewayPayment === "object"
+      ? (o.gatewayPayment as Record<string, unknown>)
+      : null;
+  const paymentType = gatewayPayment
+    ? gatewayPayment.pointUserId != null
+      ? "Point Purchase"
+      : gatewayPayment.bidRequestId != null
+      ? "Bid Transaction"
+      : gatewayPayment.vehicleId != null
+      ? "Subscription Fees"
+      : "—"
+    : String(o.paymentType ?? "SUBSCRIPTION");
+
+  const totalAmount = Number(o.totalAmount ?? o.amount ?? 0);
+  const commissionAmount = Number(o.commissionAmount ?? 0);
+  const netReceivedAmount =
+    o.netReceivedAmount !== undefined
+      ? Number(o.netReceivedAmount)
+      : Number((totalAmount - commissionAmount).toFixed(2));
+
+  return {
+    commissionReportId: Number(o.commissionReportId ?? o.id ?? idx + 1),
+    paymentBy,
+    commissionType: String(o.commissionType ?? "PERCENTAGE").toUpperCase(),
+    paymentType,
+    paymentPartner,
+    totalAmount,
+    commissionAmount,
+    netReceivedAmount,
+    createdAt: String(o.createdAt ?? o.created_at ?? new Date().toISOString()),
+  };
+}
+
 export function PaymentCommissionReportView() {
-  const [activePartner, setActivePartner] = useState<"CONNECT_IPS" | "NEPAL_PAY">(
-    "CONNECT_IPS"
+  const [activePartner, setActivePartner] = useState<"Connect IPS" | "Nepal Pay">(
+    "Connect IPS"
   );
   const [rows, setRows] = useState<CommissionReportRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  const [paymentTypeFilter, setPaymentTypeFilter] = useState<string | undefined>();
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [draftPaymentType, setDraftPaymentType] = useState<string | undefined>();
 
   const fetchReport = useCallback(async () => {
     try {
-      const res = await bffProxy<PaymentTransactionDto[]>("payment/commission-report", {
-        query: { partner: activePartner },
+      const res = await bffProxy<unknown>("payment/commission-report", {
+        query: { paymentPartner: activePartner, page: 1, limit: 50 },
       });
       if (res.success && res.data) {
-        const list = unwrapList<PaymentTransactionDto>(res.data, ["reports", "payments"]);
-        setRows(
-          list.map((p, idx) => {
-            const feeRate = p.partner === "CONNECT_IPS" ? 0.015 : 0.02;
-            const commission = Number((p.totalAmount * feeRate).toFixed(2));
-            return {
-              commissionReportId: p.paymentId ?? idx + 1,
-              paymentBy: p.payerName ?? "LODBOD Member",
-              commissionType: "PERCENTAGE",
-              paymentType:
-                p.paymentType === "SUBSCRIPTION"
-                  ? "Subscription Fees"
-                  : p.paymentType === "POINT_PURCHASE"
-                  ? "Point Purchase"
-                  : "Bid Transaction",
-              paymentPartner: p.partner,
-              totalAmount: p.totalAmount,
-              commissionAmount: commission,
-              netReceivedAmount: Number((p.totalAmount - commission).toFixed(2)),
-              createdAt: p.createdAt,
-            };
-          })
-        );
+        const list = unwrapList<unknown>(res.data, ["reports", "payments", "items", "data"]);
+        setRows(list.map(normalizeCommissionRow));
+      } else {
+        setRows([]);
       }
     } finally {
       setLoading(false);
@@ -79,35 +113,37 @@ export function PaymentCommissionReportView() {
     const q = search.trim().toLowerCase();
     return rows.filter((r) => {
       if (
-        rows.some((x) => x.paymentPartner === activePartner) &&
-        r.paymentPartner !== activePartner
+        paymentTypeFilter &&
+        !r.paymentType.toLowerCase().includes(paymentTypeFilter.toLowerCase())
       ) {
         return false;
       }
       if (!q) return true;
       return (
         r.paymentBy.toLowerCase().includes(q) ||
-        r.paymentType.toLowerCase().includes(q)
+        r.paymentType.toLowerCase().includes(q) ||
+        r.paymentPartner.toLowerCase().includes(q)
       );
     });
-  }, [rows, activePartner, search]);
+  }, [rows, paymentTypeFilter, search]);
 
   const handleExport = async () => {
     try {
       await exportRowsToExcel(
         filtered.map((r, idx) => ({
-          "S.N.": idx + 1,
+          SN: idx + 1,
           "Payment By": r.paymentBy,
           "Commission Type": r.commissionType,
           "Payment Type": r.paymentType,
-          Partner: r.paymentPartner,
+          "Payment Partner": r.paymentPartner,
           "Total Amount": r.totalAmount,
           "Commission Amount": r.commissionAmount,
-          "Net Received": r.netReceivedAmount,
+          "Net Received Amount": r.netReceivedAmount,
           "Created At": formatDateTime(r.createdAt),
         })),
-        `commission_report_${activePartner.toLowerCase()}`
+        `commission_report_${activePartner.toLowerCase().replace(/\s+/g, "_")}`
       );
+      message.success("Commission report exported.");
     } catch (err) {
       message.warning(err instanceof Error ? err.message : "Export failed");
     }
@@ -115,7 +151,7 @@ export function PaymentCommissionReportView() {
 
   const columns: ColumnsType<CommissionReportRow> = [
     {
-      title: "S.N.",
+      title: "SN",
       key: "sn",
       width: 65,
       render: (_, __, idx) => idx + 1,
@@ -141,13 +177,13 @@ export function PaymentCommissionReportView() {
       render: (v: number) => `NPR ${v.toLocaleString()}`,
     },
     {
-      title: "Commission",
+      title: "Commission Amount",
       dataIndex: "commissionAmount",
       key: "commissionAmount",
       render: (v: number) => `NPR ${v.toLocaleString()}`,
     },
     {
-      title: "Net Received",
+      title: "Net Received Amount",
       dataIndex: "netReceivedAmount",
       key: "netReceivedAmount",
       render: (v: number) => <strong>NPR {v.toLocaleString()}</strong>,
@@ -171,12 +207,13 @@ export function PaymentCommissionReportView() {
       <Tabs
         activeKey={activePartner}
         onChange={(k) => {
+          setLoading(true);
           setActivePartner(k as typeof activePartner);
           setSearch("");
         }}
         items={[
-          { key: "CONNECT_IPS", label: "Connect IPS" },
-          { key: "NEPAL_PAY", label: "Nepal Pay" },
+          { key: "Connect IPS", label: "Connect IPS" },
+          { key: "Nepal Pay", label: "Nepal Pay" },
         ]}
       />
 
@@ -185,16 +222,56 @@ export function PaymentCommissionReportView() {
         columns={columns}
         dataSource={filtered}
         loading={loading}
+        scrollX={1150}
         searchValue={search}
         searchPlaceholder="Search payer or payment type..."
         onSearchChange={setSearch}
-        onRefresh={() => void fetchReport()}
+        activeFilterCount={paymentTypeFilter ? 1 : 0}
+        onOpenFilter={() => {
+          setDraftPaymentType(paymentTypeFilter);
+          setFilterOpen(true);
+        }}
+        onRefresh={() => {
+          setLoading(true);
+          void fetchReport();
+        }}
         toolbarExtra={
           <Button icon={<DownloadOutlined />} onClick={() => void handleExport()}>
-            Export Excel
+            Export CSV
           </Button>
         }
       />
+
+      <FilterDrawer
+        open={filterOpen}
+        title="Filter Commission Report"
+        onClose={() => setFilterOpen(false)}
+        onApply={() => {
+          setPaymentTypeFilter(draftPaymentType);
+          setFilterOpen(false);
+        }}
+        onReset={() => {
+          setDraftPaymentType(undefined);
+          setPaymentTypeFilter(undefined);
+          setFilterOpen(false);
+        }}
+      >
+        <Form layout="vertical">
+          <Form.Item label="Payment Type">
+            <Select
+              allowClear
+              value={draftPaymentType}
+              onChange={setDraftPaymentType}
+              placeholder="All payment types"
+              options={[
+                { label: "Point", value: "Point" },
+                { label: "Bid", value: "Bid" },
+                { label: "Subscription", value: "Subscription" },
+              ]}
+            />
+          </Form.Item>
+        </Form>
+      </FilterDrawer>
     </div>
   );
 }

@@ -2,6 +2,7 @@
 
 import React from "react";
 import { Button, Drawer, Space } from "antd";
+import { color } from "@/core/theme/tokens";
 
 export interface FilterDrawerProps {
   open: boolean;
@@ -24,10 +25,14 @@ export function FilterDrawer({
     <Drawer
       open={open}
       onClose={onClose}
-      title={title}
+      title={<span style={{ fontWeight: 600, color: color.TEXT_COLOR }}>{title}</span>}
       width={380}
+      styles={{
+        header: { borderBottom: `1px solid ${color.BORDER_GREY}` },
+        footer: { borderTop: `1px solid ${color.BORDER_GREY}`, padding: "12px 16px" },
+      }}
       footer={
-        <div style={{ display: "flex", justifyContent: "space-between" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <Button onClick={onReset}>Reset</Button>
           <Space>
             <Button onClick={onClose}>Cancel</Button>

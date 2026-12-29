@@ -1,31 +1,40 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Button, Card, Form, Input, Select, Space, Spin } from "antd";
+import { Button, Card, Form, Input, Space, Spin } from "antd";
 import { useRouter } from "next/navigation";
+import { hasPermission } from "@/core/auth/rbac";
+import { useAppStore } from "@/core/store/useAppStore";
+import { appMessage as message } from "@/core/theme/feedback";
 import { color } from "@/core/theme/tokens";
 import PageHeader from "@/features/shared/components/PageHeader";
 import { fleetApi } from "../../api/fleetApi";
-import { appMessage as message } from "@/core/theme/feedback";
+import { normalizeVehicleCategory } from "../../api/fleetNormalizers";
+import AccessRestrictedCard from "../AccessRestrictedCard";
 
 export function VehicleCategoryFormView({ categoryId }: { categoryId?: string }) {
   const router = useRouter();
   const [form] = Form.useForm();
   const isEdit = Boolean(categoryId);
-  const [loading, setLoading] = useState(isEdit);
+  const userProfile = useAppStore((s) => s.userProfile);
+  const canAccess = hasPermission(
+    userProfile,
+    isEdit ? "vehicle_category:update" : "vehicle_category:create"
+  );
+  const [loading, setLoading] = useState(isEdit && canAccess);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    if (!categoryId) return;
+    if (!canAccess || !categoryId) return;
     let active = true;
     const load = async () => {
       try {
         const res = await fleetApi.getVehicleCategory(categoryId);
         if (active && res.success && res.data) {
+          const cat = normalizeVehicleCategory(res.data);
           form.setFieldsValue({
-            name: res.data.name,
-            description: res.data.description,
-            status: res.data.status || "ACTIVE",
+            categoryName: cat.name,
+            description: cat.description,
           });
         }
       } finally {
@@ -36,20 +45,40 @@ export function VehicleCategoryFormView({ categoryId }: { categoryId?: string })
     return () => {
       active = false;
     };
-  }, [categoryId, form]);
+  }, [canAccess, categoryId, form]);
+
+  if (!canAccess) {
+    return (
+      <AccessRestrictedCard
+        subtitle={`You do not have permission to ${isEdit ? "edit" : "create"} vehicle categories.`}
+      />
+    );
+  }
 
   const handleFinish = async (values: {
-    name: string;
+    categoryName: string;
     description?: string;
-    status: "ACTIVE" | "INACTIVE";
   }) => {
     setSubmitting(true);
     try {
+      const payload = isEdit
+        ? {
+            name: values.categoryName,
+            categoryName: values.categoryName,
+            description: values.description ?? "",
+          }
+        : {
+            name: values.categoryName,
+            categoryName: values.categoryName,
+            description: values.description ?? "",
+          };
       const res = isEdit
-        ? await fleetApi.updateVehicleCategory(categoryId!, values)
-        : await fleetApi.createVehicleCategory(values);
+        ? await fleetApi.updateVehicleCategory(categoryId!, payload)
+        : await fleetApi.createVehicleCategory(payload);
       if (res.success) {
-        message.success(isEdit ? "Vehicle category updated" : "Vehicle category created");
+        message.success(
+          isEdit ? "Vehicle Category edit success" : "Vehicle Category Created Successfully"
+        );
         router.push("/vehicle-category");
       } else {
         message.error(res.error?.message || "Failed to save vehicle category");
@@ -62,54 +91,47 @@ export function VehicleCategoryFormView({ categoryId }: { categoryId?: string })
   return (
     <div>
       <PageHeader
-        title={isEdit ? "Edit Vehicle Category" : "Create Vehicle Category"}
-        subtitle="Define vehicle category classification and description"
+        title={isEdit ? "Edit Vehicle Category" : "Create New Vehicle Category"}
+        subtitle="Track, manage and create vehicle category."
         backHref="/vehicle-category"
         breadcrumbs={[
           { title: "Dashboard", href: "/" },
-          { title: "Vehicle Categories", href: "/vehicle-category" },
+          { title: "Vehicle Category", href: "/vehicle-category" },
           { title: isEdit ? "Edit" : "Create" },
         ]}
       />
 
-      <Spin spinning={loading}><Card
-        style={{ maxWidth: 680, borderRadius: 10, borderColor: color.BORDER_GREY }}
-      >
-        <Form
-          form={form}
-          layout="vertical"
-          initialValues={{ status: "ACTIVE" }}
-          onFinish={(vals) => void handleFinish(vals)}
+      <Spin spinning={loading}>
+        <Card
+          title="Vehicle Category Details"
+          style={{ maxWidth: 680, borderRadius: 12, borderColor: color.BORDER_GREY }}
         >
-          <Form.Item
-            name="name"
-            label="Category Name"
-            rules={[{ required: true, message: "Category name is required" }]}
+          <Form
+            form={form}
+            layout="vertical"
+            onFinish={(vals) => void handleFinish(vals)}
           >
-            <Input placeholder="e.g. Heavy Commercial Truck" />
-          </Form.Item>
+            <Form.Item
+              name="categoryName"
+              label="Category Name"
+              rules={[{ required: true, message: "Please input your category name!" }]}
+            >
+              <Input disabled={isEdit} placeholder="e.g. Heavy Commercial Truck" />
+            </Form.Item>
 
-          <Form.Item name="description" label="Description">
-            <Input.TextArea rows={4} placeholder="Describe cargo types and axle classes..." />
-          </Form.Item>
+            <Form.Item name="description" label="Description">
+              <Input.TextArea rows={4} placeholder="Describe cargo types and axle classes..." />
+            </Form.Item>
 
-          <Form.Item name="status" label="Status">
-            <Select
-              options={[
-                { label: "Active", value: "ACTIVE" },
-                { label: "Inactive", value: "INACTIVE" },
-              ]}
-            />
-          </Form.Item>
-
-          <Space style={{ display: "flex", justifyContent: "flex-end" }}>
-            <Button onClick={() => router.push("/vehicle-category")}>Cancel</Button>
-            <Button type="primary" htmlType="submit" loading={submitting}>
-              {isEdit ? "Update Category" : "Create Category"}
-            </Button>
-          </Space>
-        </Form>
-      </Card></Spin>
+            <Space style={{ display: "flex", justifyContent: "flex-end" }}>
+              <Button onClick={() => router.push("/vehicle-category")}>Cancel</Button>
+              <Button type="primary" htmlType="submit" loading={submitting}>
+                {isEdit ? "Update" : "Submit"}
+              </Button>
+            </Space>
+          </Form>
+        </Card>
+      </Spin>
     </div>
   );
 }

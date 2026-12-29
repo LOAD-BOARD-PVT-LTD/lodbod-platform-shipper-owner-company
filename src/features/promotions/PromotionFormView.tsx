@@ -20,11 +20,11 @@ import {
   Typography,
 } from "antd";
 import { useRouter } from "next/navigation";
+import { appMessage as message } from "@/core/theme/feedback";
 import { color } from "@/core/theme/tokens";
 import NepaliDateInput from "@/features/shared/components/NepaliDateInput";
 import PageHeader from "@/features/shared/components/PageHeader";
 import { bffProxy } from "@/features/shared/utils/bffClient";
-import { appMessage as message } from "@/core/theme/feedback";
 import {
   buildPromotionPayload,
   normalizePromotion,
@@ -121,13 +121,9 @@ export function PromotionFormView({ promoId }: { promoId?: string }) {
         startDate: validFrom ?? "2026-12-25",
         endDate: validTo ?? "2027-03-31",
       });
-      const res = await bffProxy(
-        isEdit ? `promotion/promo-code/${promoId}` : "promotion/promo-code",
-        {
-          method: isEdit ? "PUT" : "POST",
-          body,
-        }
-      );
+      const res = isEdit
+        ? await bffProxy(`promotion/promo-code/${promoId}`, { method: "PUT", body })
+        : await bffProxy("promotion/promo-code", { method: "POST", body });
       if (res.success) {
         message.success(
           isEdit ? "Promotion updated successfully." : "Promotion created successfully."
@@ -190,8 +186,8 @@ export function PromotionFormView({ promoId }: { promoId?: string }) {
                   <Col xs={24} md={12}>
                     <Form.Item
                       name="code"
-                      label="Promo Code"
-                      rules={[{ required: true, message: "Promo code is required" }]}
+                      label="Promotion Code"
+                      rules={[{ required: true, message: "Promotion code is required" }]}
                     >
                       <Input
                         placeholder="DASHAIN20"
@@ -219,8 +215,8 @@ export function PromotionFormView({ promoId }: { promoId?: string }) {
                     >
                       <Select
                         options={[
-                          { label: "Percentage (%)", value: "percentage" },
-                          { label: "Fixed Amount (NPR)", value: "fixed_amount" },
+                          { label: "Percentage", value: "percentage" },
+                          { label: "Fixed Amount", value: "fixed_amount" },
                         ]}
                       />
                     </Form.Item>
@@ -228,12 +224,13 @@ export function PromotionFormView({ promoId }: { promoId?: string }) {
                   <Col xs={24} md={12}>
                     <Form.Item
                       name="discountValue"
-                      label={promotionType === "percentage" ? "Discount (%)" : "Discount (NPR)"}
+                      label="Discount Value"
                       rules={[{ required: true, type: "number", min: 1 }]}
                     >
                       <InputNumber
                         min={1}
                         max={promotionType === "percentage" ? 100 : undefined}
+                        addonAfter={promotionType === "percentage" ? "%" : "NPR"}
                         style={{ width: "100%" }}
                       />
                     </Form.Item>
@@ -242,25 +239,30 @@ export function PromotionFormView({ promoId }: { promoId?: string }) {
 
                 <Row gutter={16}>
                   <Col xs={24} md={12}>
-                    <Form.Item name="maxDiscountAmount" label="Max Discount Cap (NPR)">
-                      <InputNumber min={0} style={{ width: "100%" }} placeholder="Optional" />
+                    <Form.Item name="maxDiscountAmount" label="Maximum Discount Amount">
+                      <InputNumber
+                        min={0}
+                        addonAfter="NPR"
+                        style={{ width: "100%" }}
+                        placeholder="Optional"
+                      />
                     </Form.Item>
                   </Col>
                   <Col xs={24} md={12}>
-                    <Form.Item name="minTransactionAmount" label="Minimum Transaction (NPR)">
-                      <InputNumber min={0} style={{ width: "100%" }} />
+                    <Form.Item name="minTransactionAmount" label="Minimum Transaction Amount">
+                      <InputNumber min={0} addonAfter="NPR" style={{ width: "100%" }} />
                     </Form.Item>
                   </Col>
                 </Row>
 
                 <Row gutter={16}>
                   <Col xs={24} md={12}>
-                    <Form.Item label="Valid From (AD / BS)">
+                    <Form.Item label="Promotion Period — Start Date (AD / BS)" required>
                       <NepaliDateInput value={validFrom} onChange={(ad) => setValidFrom(ad)} />
                     </Form.Item>
                   </Col>
                   <Col xs={24} md={12}>
-                    <Form.Item label="Valid To (AD / BS)">
+                    <Form.Item label="Promotion Period — End Date (AD / BS)" required>
                       <NepaliDateInput value={validTo} onChange={(ad) => setValidTo(ad)} />
                     </Form.Item>
                   </Col>
@@ -318,12 +320,12 @@ export function PromotionFormView({ promoId }: { promoId?: string }) {
 
                 <Form.Item
                   name="notifyThrow"
-                  label="Alert Channels"
+                  label="Notification Channels"
                   rules={[{ required: true, message: "Select at least one notification channel" }]}
                 >
                   <Checkbox.Group
                     options={[
-                      { label: "App Notification", value: "notification" },
+                      { label: "Notification", value: "notification" },
                       { label: "SMS", value: "sms" },
                       { label: "Email", value: "email" },
                     ]}

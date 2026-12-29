@@ -1,17 +1,20 @@
 export const color = {
-  PRIMARY: "#EA5A29",
-  SECONDARY: "#f75d2d",
+  PRIMARY: "#F37847",
+  PRIMARY_HOVER: "#E06332",
+  PRIMARY_SOFT: "#FFF2EC",
+  ROW_HOVER: "#FFF9F6",
+  SECONDARY: "#0159B7",
   DANGER: "#dd283d",
   BLACK: "#000000",
   SUCCESS: "#1a9c46",
   WARNING: "#ffb530",
   INFO: "#009aae",
-  LIGHT: "#f7f8f9",
-  DARK: "#333333",
+  LIGHT: "#F8FAFC",
+  DARK: "#101828",
   WHITE: "#ffffff",
   ERROR: "#B42318",
   ERROR_BG: "#FEF3F2",
-  CONTENT: "#606a71",
+  CONTENT: "#667085",
   TEXT: "#475467",
   SHADOWGREY1: "#1018280F",
   SHADOWGREY2: "#1018281A",
@@ -21,10 +24,10 @@ export const color = {
   PRIMARY_TEXT: "#1890ff",
   TEXT_COLOR: "#101828",
   BACKGROUND_GREY1: "#ECEAEA",
-  LIGHT_GRAY: "#7B8085",
-  HR_GREY: "#D2D7DC",
-  BORDER_GREY: "#E4E4E4",
-  SHADOW_ORANGE: "#F26533",
+  LIGHT_GRAY: "#667085",
+  HR_GREY: "#EAECF0",
+  BORDER_GREY: "#EAECF0",
+  SHADOW_ORANGE: "#EA5A29",
   BUTTON_COLOR: "#1D2939",
   SIDEBAR_TEXT: "#344054",
   LIGHT_SUCCESS: "#ECFDF3",
@@ -36,6 +39,12 @@ export const color = {
   SILVER_PLAN: "#F8FFFB",
   GOLD_PLAN: "#FFFAF1",
   PLATINUM_PLAN: "#F8FAFE",
+} as const;
+
+export const elevation = {
+  CARD_SHADOW: "0 1px 3px rgba(16, 24, 40, 0.06), 0 1px 2px rgba(16, 24, 40, 0.04)",
+  ELEVATED_SHADOW: "0 4px 12px rgba(16, 24, 40, 0.08)",
+  FOCUS_RING: "0 0 0 3px rgba(243, 120, 71, 0.25)",
 } as const;
 
 export const typography = {

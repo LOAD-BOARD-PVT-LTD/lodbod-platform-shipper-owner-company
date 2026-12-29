@@ -1,24 +1,15 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  DownloadOutlined,
-  InfoCircleOutlined } from "@ant-design/icons";
-import { Button,
-  Modal,
-  Select,
-  Space,
-  Tabs,
-  Tag,
-  Tooltip,
-} from "antd";
+import { DownloadOutlined, InfoCircleOutlined } from "@ant-design/icons";
+import { Button, Modal, Select, Space, Tabs, Tag, Tooltip } from "antd";
 import type { ColumnsType } from "antd/es/table";
+import { appMessage as message } from "@/core/theme/feedback";
 import DataTable from "@/features/shared/components/DataTable";
 import PageHeader from "@/features/shared/components/PageHeader";
 import { bffProxy } from "@/features/shared/utils/bffClient";
-import { exportRowsToExcel } from "@/features/shared/utils/exportExcel";
 import { formatDateTime, unwrapList } from "@/features/users-roles/utils";
-import { appMessage as message } from "@/core/theme/feedback";
+import { downloadRowsAsCsv } from "./ReportTableShell";
 
 interface ServerLogRow {
   tqmsRejectedDataId: number;
@@ -35,31 +26,42 @@ interface ServerLogRow {
 
 function normalizeServerLogRow(raw: unknown, idx: number): ServerLogRow {
   const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-  const code = Number(o.responseCode ?? o.status_code ?? o.statusCode ?? 200);
-  const rawPayload = o.payload;
+  const code = Number(o.responseCode ?? o.status_code ?? o.statusCode ?? (o.approvalStatus === "REJECTED" ? 422 : 200));
+  const rawPayload = o.payload ?? o;
   const payload =
     rawPayload && typeof rawPayload === "object" && !Array.isArray(rawPayload)
       ? (rawPayload as Record<string, unknown>)
       : rawPayload !== null && rawPayload !== undefined
       ? { value: rawPayload }
       : {};
-  const sourceRaw = String(o.dataSource ?? o.data_source ?? "LODBOD").toUpperCase();
-  const dataSource: "LODBOD" | "TQMS" = sourceRaw === "TQMS" ? "TQMS" : "LODBOD";
+  const sourceRaw = String(o.dataSource ?? o.data_source ?? "TQMS").toUpperCase();
+  const dataSource: "LODBOD" | "TQMS" = sourceRaw === "LODBOD" ? "LODBOD" : "TQMS";
   const statusRaw = String(o.status ?? "").toLowerCase();
   const status: "success" | "error" =
     statusRaw === "error" || statusRaw === "failed" || code >= 400 ? "error" : "success";
-  const respRaw = o.response ?? o.responseMessage ?? o.response_message ?? o.log_identifier ?? "";
+  const respRaw =
+    o.response ??
+    o.responseMessage ??
+    o.response_message ??
+    o.rejectReason ??
+    o.log_identifier ??
+    "";
   return {
     tqmsRejectedDataId: Number(
-      o.tqmsRejectedDataId ?? o.tqms_rejected_data_id ?? o.response_log_id ?? o.id ?? idx + 1
+      o.tqmsRejectedDataId ??
+        o.tqms_rejected_data_id ??
+        o.response_log_id ??
+        o.vehicleId ??
+        o.id ??
+        idx + 1
     ),
     logIdentifier:
       typeof (o.logIdentifier ?? o.log_identifier) === "string"
         ? String(o.logIdentifier ?? o.log_identifier)
         : undefined,
     dataSource,
-    dataType: String(o.dataType ?? o.data_type ?? o.entity ?? "SYSTEM"),
-    requestType: String(o.requestType ?? o.request_type ?? o.action ?? "—"),
+    dataType: String(o.dataType ?? o.data_type ?? o.entity ?? "VEHICLE"),
+    requestType: String(o.requestType ?? o.request_type ?? o.action ?? "SYNC"),
     response:
       typeof respRaw === "string" && respRaw.trim()
         ? respRaw
@@ -69,7 +71,7 @@ function normalizeServerLogRow(raw: unknown, idx: number): ServerLogRow {
     responseCode: code,
     payload,
     status,
-    createdAt: String(o.createdAt ?? o.created_at ?? ""),
+    createdAt: String(o.createdAt ?? o.created_at ?? new Date().toISOString()),
   };
 }
 
@@ -83,7 +85,7 @@ export function ServerLogsReportView() {
 
   const fetchLogs = useCallback(async () => {
     try {
-      const res = await bffProxy<unknown>("audit/report", {
+      const res = await bffProxy<unknown>("vehicle/rejected-data", {
         query: { status: logStatus, dataSource: dataSourceFilter, page: 1, limit: 100 },
       });
       if (res.success) {
@@ -117,21 +119,22 @@ export function ServerLogsReportView() {
     });
   }, [rows, logStatus, dataSourceFilter, search]);
 
-  const handleExport = async () => {
+  const handleExport = () => {
     try {
-      await exportRowsToExcel(
+      downloadRowsAsCsv(
         filtered.map((r, i) => ({
           "S.N.": i + 1,
           ID: r.tqmsRejectedDataId,
           "Data Source": r.dataSource,
           "Data Type": r.dataType,
           "Request Type": r.requestType,
+          "Response Message": r.response,
           "Response Code": r.responseCode,
-          Response: r.response,
           "Created At": formatDateTime(r.createdAt),
         })),
         `lodbod_tqms_sync_${logStatus}`
       );
+      message.success("CSV report downloaded.");
     } catch (err) {
       message.warning(err instanceof Error ? err.message : "Export failed");
     }
@@ -154,7 +157,15 @@ export function ServerLogsReportView() {
       ellipsis: true,
       render: (resp: string, r) => (
         <Space>
-          <span style={{ maxWidth: 260, display: "inline-block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          <span
+            style={{
+              maxWidth: 260,
+              display: "inline-block",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            }}
+          >
             {resp}
           </span>
           <Tooltip title="Inspect JSON">
@@ -202,7 +213,10 @@ export function ServerLogsReportView() {
 
       <Tabs
         activeKey={logStatus}
-        onChange={(k) => setLogStatus(k as "success" | "error")}
+        onChange={(k) => {
+          setLoading(true);
+          setLogStatus(k as "success" | "error");
+        }}
         items={[
           { key: "success", label: "Success Log" },
           { key: "error", label: "Error Log" },
@@ -214,13 +228,11 @@ export function ServerLogsReportView() {
         columns={columns}
         dataSource={filtered}
         loading={loading}
+        scrollX={1150}
         searchValue={search}
         searchPlaceholder="Search log ID, data type, or message..."
         onSearchChange={setSearch}
-        onRefresh={() => {
-          setLoading(true);
-          void fetchLogs();
-        }}
+        onRefresh={() => void fetchLogs()}
         toolbarExtra={
           <Space>
             <Select
@@ -234,8 +246,8 @@ export function ServerLogsReportView() {
                 { label: "TQMS", value: "TQMS" },
               ]}
             />
-            <Button icon={<DownloadOutlined />} onClick={() => void handleExport()}>
-              Export Excel
+            <Button icon={<DownloadOutlined />} onClick={handleExport}>
+              Export CSV
             </Button>
           </Space>
         }

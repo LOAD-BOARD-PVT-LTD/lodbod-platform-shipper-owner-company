@@ -1,25 +1,48 @@
 "use client";
 
 import React, { useState } from "react";
-import {
-  DownloadOutlined } from "@ant-design/icons";
-import { Button,
-  Form,
-  Select,
-  Space,
-} from "antd";
+import { DownloadOutlined } from "@ant-design/icons";
+import { Button, Form, Select, Space } from "antd";
 import type { ColumnsType } from "antd/es/table";
+import { appMessage as message } from "@/core/theme/feedback";
 import DataTable from "@/features/shared/components/DataTable";
 import FilterDrawer from "@/features/shared/components/FilterDrawer";
 import NepaliDateInput from "@/features/shared/components/NepaliDateInput";
 import PageHeader from "@/features/shared/components/PageHeader";
-import { exportRowsToExcel } from "@/features/shared/utils/exportExcel";
-import { appMessage as message } from "@/core/theme/feedback";
 
 export interface ReportFilterState {
   fromDate: string | null;
   toDate: string | null;
   status?: string;
+}
+
+export function downloadRowsAsCsv(
+  rows: Array<Record<string, unknown>>,
+  fileName: string
+): void {
+  if (!Array.isArray(rows) || rows.length === 0) {
+    throw new Error("No data rows available to export.");
+  }
+  const headers = Object.keys(rows[0]);
+  const lines = [
+    headers.map((h) => `"${h.replace(/"/g, '""')}"`).join(","),
+    ...rows.map((row) =>
+      headers
+        .map((h) => `"${String(row[h] ?? "").replace(/"/g, '""')}"`)
+        .join(",")
+    ),
+  ];
+  const csv = lines.join("\n");
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.setAttribute("href", url);
+  link.setAttribute("download", fileName.endsWith(".csv") ? fileName : `${fileName}.csv`);
+  link.style.visibility = "hidden";
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
 }
 
 export interface ReportTableShellProps<T extends object> {
@@ -38,6 +61,9 @@ export interface ReportTableShellProps<T extends object> {
   onFiltersChange: (next: ReportFilterState) => void;
   mapExportRow: (row: T, index: number) => Record<string, unknown>;
   toolbarExtra?: React.ReactNode;
+  scrollX?: number | true;
+  hideExport?: boolean;
+  breadcrumbs?: Array<{ title: string; href?: string }>;
 }
 
 export function ReportTableShell<T extends object>({
@@ -56,6 +82,9 @@ export function ReportTableShell<T extends object>({
   onFiltersChange,
   mapExportRow,
   toolbarExtra,
+  scrollX = 1000,
+  hideExport = false,
+  breadcrumbs,
 }: ReportTableShellProps<T>) {
   const [filterOpen, setFilterOpen] = useState(false);
   const [draftFrom, setDraftFrom] = useState<string | null>(filters.fromDate);
@@ -65,25 +94,30 @@ export function ReportTableShell<T extends object>({
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
-  const handleExport = async () => {
+  const handleExport = () => {
     setExporting(true);
     try {
       const mapped = dataSource.map((row, idx) => mapExportRow(row, idx));
-      await exportRowsToExcel(mapped, exportFileName, title);
-      message.success("Excel report downloaded.");
+      downloadRowsAsCsv(mapped, exportFileName);
+      message.success("CSV report downloaded.");
     } catch (err) {
-      message.warning(err instanceof Error ? err.message : "Unable to export Excel.");
+      message.warning(err instanceof Error ? err.message : "Unable to export CSV.");
     } finally {
       setExporting(false);
     }
   };
+
+  const activeFilterCount =
+    (filters.fromDate ? 1 : 0) + (filters.toDate ? 1 : 0) + (filters.status ? 1 : 0);
 
   return (
     <div>
       <PageHeader
         title={title}
         subtitle={subtitle}
-        breadcrumbs={[{ title: "Dashboard", href: "/" }, { title: "Reports" }, { title }]}
+        breadcrumbs={
+          breadcrumbs ?? [{ title: "Dashboard", href: "/" }, { title: "Reports" }, { title }]
+        }
       />
 
       <DataTable<T>
@@ -91,6 +125,7 @@ export function ReportTableShell<T extends object>({
         columns={columns}
         dataSource={dataSource}
         loading={loading}
+        scrollX={scrollX}
         page={page}
         pageSize={pageSize}
         total={dataSource.length}
@@ -104,6 +139,7 @@ export function ReportTableShell<T extends object>({
           onSearchChange(val);
           setPage(1);
         }}
+        activeFilterCount={activeFilterCount}
         onOpenFilter={() => {
           setDraftFrom(filters.fromDate);
           setDraftTo(filters.toDate);
@@ -114,13 +150,15 @@ export function ReportTableShell<T extends object>({
         toolbarExtra={
           <Space>
             {toolbarExtra}
-            <Button
-              icon={<DownloadOutlined />}
-              loading={exporting}
-              onClick={() => void handleExport()}
-            >
-              Export Excel
-            </Button>
+            {!hideExport && (
+              <Button
+                icon={<DownloadOutlined />}
+                loading={exporting}
+                onClick={handleExport}
+              >
+                Export CSV
+              </Button>
+            )}
           </Space>
         }
       />
@@ -149,16 +187,10 @@ export function ReportTableShell<T extends object>({
       >
         <Form layout="vertical">
           <Form.Item label="From Date (AD / BS)">
-            <NepaliDateInput
-              value={draftFrom}
-              onChange={(ad) => setDraftFrom(ad)}
-            />
+            <NepaliDateInput value={draftFrom} onChange={(ad) => setDraftFrom(ad)} />
           </Form.Item>
           <Form.Item label="To Date (AD / BS)">
-            <NepaliDateInput
-              value={draftTo}
-              onChange={(ad) => setDraftTo(ad)}
-            />
+            <NepaliDateInput value={draftTo} onChange={(ad) => setDraftTo(ad)} />
           </Form.Item>
           {statusOptions && statusOptions.length > 0 && (
             <Form.Item label="Status">

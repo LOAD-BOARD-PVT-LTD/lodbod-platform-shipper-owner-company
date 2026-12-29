@@ -2,52 +2,69 @@
 
 import React, { useEffect, useState } from "react";
 import { EditOutlined } from "@ant-design/icons";
-import { Button, Card, Descriptions, Tabs } from "antd";
+import { Button, Card, Descriptions, Table, Tabs } from "antd";
+import type { DescriptionsProps } from "antd";
 import { useRouter } from "next/navigation";
 import { hasPermission } from "@/core/auth/rbac";
-import type { OrderDto, ShipperDto } from "@/core/contracts/domain";
+import type { OrderDto } from "@/core/contracts/domain";
 import { useAppStore } from "@/core/store/useAppStore";
 import DataTable from "@/features/shared/components/DataTable";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
 import { bffProxy } from "@/features/shared/utils/bffClient";
+import AccessRestrictedCard from "./AccessRestrictedCard";
+import { normalizeShipper, type NormalizedShipper } from "./normalizers";
 import { unwrapList } from "./utils";
 
 export function ShipperDetailsView({ shipperId }: { shipperId: string }) {
   const router = useRouter();
   const userProfile = useAppStore((s) => s.userProfile);
+  const canDetail = hasPermission(userProfile, ["shipper:detail", "shipper:list_all"]);
   const canEdit = hasPermission(userProfile, "shipper:update");
-  const [shipper, setShipper] = useState<ShipperDto | null>(null);
+
+  const [shipper, setShipper] = useState<NormalizedShipper | null>(null);
   const [orders, setOrders] = useState<OrderDto[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(canDetail);
 
   useEffect(() => {
+    if (!canDetail) return;
+    let active = true;
     const load = async () => {
       setLoading(true);
       try {
         const [shipperRes, ordersRes] = await Promise.all([
-          bffProxy<ShipperDto>(`users/get-user/${shipperId}`),
-          bffProxy<OrderDto[]>("order", { query: { page: 1, limit: 20 } }),
+          bffProxy<unknown>(`users/get-user/${shipperId}`),
+          bffProxy<unknown>("order", { query: { page: 1, limit: 20 } }),
         ]);
+        if (!active) return;
         if (shipperRes.success && shipperRes.data) {
-          setShipper(shipperRes.data);
+          setShipper(normalizeShipper(shipperRes.data));
         }
         if (ordersRes.success && ordersRes.data) {
-          const all = unwrapList<OrderDto>(ordersRes.data, ["orders"]);
+          const all = unwrapList<OrderDto>(ordersRes.data, ["orders", "data", "items"]);
           setOrders(all.filter((o) => String(o.shipperId) === String(shipperId)));
         }
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
     void load();
-  }, [shipperId]);
+    return () => {
+      active = false;
+    };
+  }, [canDetail, shipperId]);
+
+  if (!canDetail) {
+    return (
+      <AccessRestrictedCard subtitle="You do not have permission (shipper:detail) to view shipper details." />
+    );
+  }
 
   return (
     <div>
       <PageHeader
-        title={shipper?.companyName ?? `Shipper #${shipperId}`}
-        subtitle={shipper?.email}
+        title="Shipper Details"
+        subtitle={shipper?.companyName || shipper?.email || `#${shipperId}`}
         showBack
         backHref="/shipper"
         breadcrumbs={[
@@ -68,32 +85,137 @@ export function ShipperDetailsView({ shipperId }: { shipperId: string }) {
         }
       />
 
-      <Card loading={loading} style={{ borderRadius: 10 }}>
+      <Card loading={loading} style={{ borderRadius: 12 }}>
         <Tabs
           items={[
             {
               key: "info",
-              label: "Company & Compliance",
-              children: shipper && (
-                <Descriptions bordered column={{ xs: 1, sm: 2 }}>
-                  <Descriptions.Item label="Company Name">{shipper.companyName}</Descriptions.Item>
-                  <Descriptions.Item label="Contact Person">
-                    {shipper.contactPersonName}
-                  </Descriptions.Item>
-                  <Descriptions.Item label="Email">{shipper.email}</Descriptions.Item>
-                  <Descriptions.Item label="Contact Number">
-                    {shipper.contactNumber}
-                  </Descriptions.Item>
-                  <Descriptions.Item label="PAN Number">{shipper.panNumber ?? "—"}</Descriptions.Item>
-                  <Descriptions.Item label="Address">{shipper.address ?? "—"}</Descriptions.Item>
-                  <Descriptions.Item label="Status">
-                    <StatusTag status={shipper.status} />
-                  </Descriptions.Item>
-                  <Descriptions.Item label="Trip Access">
-                    <StatusTag status={shipper.tripAccess ? "ACTIVE" : "INACTIVE"} />
-                  </Descriptions.Item>
-                </Descriptions>
-              ),
+              label: "Details",
+              children: shipper && (() => {
+                const items: DescriptionsProps["items"] = [
+                  {
+                    key: "businessType",
+                    label: "Business Type",
+                    children: shipper.shipperCategory || "—",
+                  },
+                  {
+                    key: "companyName",
+                    label: "Company / Full Name",
+                    children: shipper.companyName || shipper.contactPersonName,
+                  },
+                  {
+                    key: "contactPerson",
+                    label: "Contact Person",
+                    children: shipper.contactPersonName,
+                  },
+                  { key: "email", label: "Email", children: shipper.email || "—" },
+                  {
+                    key: "contactNumber",
+                    label: "Contact Number",
+                    children: shipper.contactNumber || "—",
+                  },
+                  {
+                    key: "companyContactNumber",
+                    label: "Company Contact Number",
+                    children: shipper.companyContactNumber || "—",
+                  },
+                  {
+                    key: "state",
+                    label: "State",
+                    children: shipper.userAddress?.state || "—",
+                  },
+                  {
+                    key: "district",
+                    label: "District",
+                    children: shipper.userAddress?.district || "—",
+                  },
+                  {
+                    key: "localLevel",
+                    label: "Local Level",
+                    children: shipper.userAddress?.localLevel || "—",
+                  },
+                  {
+                    key: "streetAddress",
+                    label: "Street Address",
+                    children: shipper.userAddress?.streetAddress || shipper.address || "—",
+                  },
+                  {
+                    key: "pan",
+                    label: "PAN / VAT Number",
+                    children: shipper.panNumber || "—",
+                  },
+                  {
+                    key: "regNo",
+                    label: "Registration Number",
+                    children: shipper.registrationNumber || "—",
+                  },
+                  {
+                    key: "status",
+                    label: "Status",
+                    children: <StatusTag status={shipper.status} />,
+                  },
+                  {
+                    key: "tripAccess",
+                    label: "Trip and Tracking Access",
+                    children: (
+                      <StatusTag status={shipper.tripAccess ? "ACTIVE" : "INACTIVE"} />
+                    ),
+                  },
+                  {
+                    key: "normalBid",
+                    label: "Normal Bid",
+                    children: (
+                      <StatusTag status={shipper.normalBid ? "ACTIVE" : "INACTIVE"} />
+                    ),
+                  },
+                  {
+                    key: "platformDepth",
+                    label: "Platform Depth",
+                    children: (
+                      <StatusTag status={shipper.platformDepth ? "ACTIVE" : "INACTIVE"} />
+                    ),
+                  },
+                  {
+                    key: "contractShipper",
+                    label: "Contract Shipper",
+                    children: (
+                      <StatusTag status={shipper.contractShipper ? "ACTIVE" : "INACTIVE"} />
+                    ),
+                  },
+                ];
+
+                return (
+                  <>
+                    <Descriptions bordered column={{ xs: 1, sm: 2 }} items={items} />
+                    {shipper.shipperCategory === "COMPANY" &&
+                      shipper.contactPerson &&
+                      shipper.contactPerson.length > 0 && (
+                        <div style={{ marginTop: 20 }}>
+                          <Table
+                            rowKey={(r) => r.key || r.contactNumber}
+                            pagination={false}
+                            bordered
+                            dataSource={shipper.contactPerson}
+                            columns={[
+                              { title: "Contact Name", dataIndex: "name", key: "name" },
+                              {
+                                title: "Contact Number",
+                                dataIndex: "contactNumber",
+                                key: "contactNumber",
+                              },
+                              {
+                                title: "Designation",
+                                dataIndex: "designation",
+                                key: "designation",
+                              },
+                              { title: "Email", dataIndex: "email", key: "email" },
+                            ]}
+                          />
+                        </div>
+                      )}
+                  </>
+                );
+              })(),
             },
             {
               key: "orders",

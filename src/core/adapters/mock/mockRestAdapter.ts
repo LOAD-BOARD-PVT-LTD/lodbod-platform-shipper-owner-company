@@ -159,6 +159,35 @@ function buildDashboardForUser(state: MockState, user: MockUserRecord): Dashboar
     ongoingTrips,
     recentOrders: state.orders,
     announcements: state.contents.filter((c) => c.status === "PUBLISHED"),
+    vehicleOwnerSummary: state.vehicleOwners.slice(0, 10).map((vo) => ({
+      id: vo.vehicleOwnerId,
+      name: vo.companyName || vo.fullName,
+      contactNumber: vo.contactNumber,
+      ownerType: vo.companyName ? "COMPANY" : "INDIVIDUAL",
+      status: vo.status,
+    })),
+    tripSummary: state.trips.slice(0, 10).map((t) => ({
+      id: t.tripId,
+      tripNumber: t.tripCode,
+      vehicleNumber: t.vehicleNumber,
+      from: t.pickupLabel || t.pickupLocation,
+      to: t.deliveryLabel || t.deliveryLocation,
+      tripStatus: t.status,
+    })),
+    shipperSummary: state.shippers.slice(0, 10).map((s) => ({
+      id: s.shipperId,
+      name: s.companyName || s.contactPersonName,
+      contactNumber: s.contactNumber,
+      status: s.status,
+    })),
+    driverSummary: state.drivers.slice(0, 10).map((d) => ({
+      id: d.driverId,
+      name: d.fullName,
+      contactNumber: d.contactNumber,
+      assignedVehicle: d.assignedVehicleNumber || "Unassigned",
+      vehicleOwner: d.vehicleOwnerName || "—",
+      status: d.status,
+    })),
   };
 }
 
@@ -253,10 +282,12 @@ export class MockRestAdapter implements BackendRestAdapter {
     if (method === "POST" && (path === "auth/shipper-signup" || path === "auth/vehicle-owner-signup")) {
       const isShipper = path === "auth/shipper-signup";
       const newId = state.users.length + 100;
-      const email = String(body.email ?? `user${newId}@lodbod.test`);
-      const contactNumber = String(body.contactNumber ?? `9801000${newId}`);
+      const rawEmail = typeof body.email === "string" ? body.email.trim() : "";
+      const contactNumber = String(body.contactNumber ?? `9801000${newId}`).trim();
+      const email = rawEmail || (isShipper ? `user${newId}@lodbod.test` : "");
+      const username = isShipper ? (email || contactNumber) : (contactNumber || email);
       const newRecord: MockUserRecord = {
-        email,
+        email: email || `${contactNumber}@lodbod.test`,
         contactNumber,
         password: String(body.password ?? "Password123!"),
         loginMethod: "PASSWORD",
@@ -266,8 +297,9 @@ export class MockRestAdapter implements BackendRestAdapter {
             userId: newId,
             firstName: String(body.firstName ?? "New"),
             lastName: String(body.lastName ?? "User"),
-            email,
+            email: email || `${contactNumber}@lodbod.test`,
             contactNumber,
+            username,
             isApproved: false,
             isVerified: true,
             emailVerified: true,
@@ -284,7 +316,7 @@ export class MockRestAdapter implements BackendRestAdapter {
         },
       };
       state.users.push(newRecord);
-      return okEnvelope({ registered: true, username: email } as unknown as TRes);
+      return okEnvelope({ registered: true, username } as unknown as TRes);
     }
 
     if (
@@ -331,6 +363,22 @@ export class MockRestAdapter implements BackendRestAdapter {
       return okEnvelope({ loggedOut: true } as unknown as TRes);
     }
 
+    if (method === "GET" && path === "auth/shippers") {
+      const paged = paginate(state.shippers, query);
+      return okEnvelope(paged.data as unknown as TRes, paged.meta);
+    }
+    if (method === "PUT" && path === "auth/shippers") {
+      return okEnvelope({ updated: true } as unknown as TRes);
+    }
+    if (method === "GET" && path === "auth/hash") {
+      return okEnvelope(
+        {
+          tqmsKey: "TQMS-LIVE-HASH-KEY-2026",
+          websiteKey: "LODBOD-WEB-HASH-KEY-2026",
+        } as unknown as TRes
+      );
+    }
+
     // REFERENCE DATA
     if (method === "GET" && path === "public/administrative-divisions") {
       return okEnvelope(state.divisions as unknown as TRes);
@@ -349,6 +397,85 @@ export class MockRestAdapter implements BackendRestAdapter {
     }
     if (method === "GET" && path === "vehicle/sthaniya") {
       return okEnvelope(state.sthaniya as unknown as TRes);
+    }
+
+    // AUDIT REPORTS
+    if (path === "audit/report" || path.startsWith("audit/report/")) {
+      const auditRows = [
+        {
+          auditId: 1001,
+          action: "Approve Vehicle Owner",
+          method: "POST",
+          endpoint: "/users/tqms-user",
+          actorName: "Aarav Adhikari",
+          actionTime: "2026-12-28T09:15:00Z",
+          statusCode: 200,
+          requestPayload: { userId: 201, status: "APPROVED" },
+          responsePayload: { success: true },
+        },
+        {
+          auditId: 1002,
+          action: "Update Speed Limit",
+          method: "POST",
+          endpoint: "/vehicle/speed-limit",
+          actorName: "Aarav Adhikari",
+          actionTime: "2026-12-27T14:40:00Z",
+          statusCode: 200,
+          requestPayload: { maxSpeed: 65, unit: "km/h" },
+          responsePayload: { success: true },
+        },
+        {
+          auditId: 1003,
+          action: "Create Order",
+          method: "POST",
+          endpoint: "/order/create",
+          actorName: "Sita Shrestha",
+          actionTime: "2026-12-26T11:20:00Z",
+          statusCode: 200,
+          requestPayload: { totalWeight: 18, unit: "Ton" },
+          responsePayload: { success: true },
+        },
+      ];
+      const id = extractId(path);
+      if (id) {
+        const found = auditRows.find((r) => r.auditId === id) ?? auditRows[0];
+        return okEnvelope(found as unknown as TRes);
+      }
+      const paged = paginate(auditRows, query);
+      return okEnvelope(paged.data as unknown as TRes, paged.meta);
+    }
+
+    // GPS DEVICES & TELEMETRY
+    if (
+      path === "device/all-devices" ||
+      path === "device/drivers" ||
+      path === "device/drivers/location" ||
+      path === "device/vehicle-owner" ||
+      path.startsWith("device/deviceLocation/")
+    ) {
+      if (path === "device/drivers") {
+        const paged = paginate(state.drivers, query);
+        return okEnvelope(paged.data as unknown as TRes, paged.meta);
+      }
+      if (path === "device/vehicle-owner") {
+        const paged = paginate(state.vehicleOwners, query);
+        return okEnvelope(paged.data as unknown as TRes, paged.meta);
+      }
+      const deviceRows = state.vehicleLocations.map((loc, idx) => ({
+        deviceId: 800 + idx + 1,
+        gpsId: `GPS-NP-${800 + idx + 1}`,
+        vehicleId: loc.vehicleId,
+        vehicleNumber: loc.vehicleNumber,
+        driverName: loc.driverName ?? "—",
+        lastUpdate: loc.lastUpdated,
+        expiryDate: "2027-06-30",
+        status: loc.speed > 0 ? "ONLINE" : "IDLE",
+        latitude: loc.latitude,
+        longitude: loc.longitude,
+        speed: loc.speed,
+      }));
+      const paged = paginate(deviceRows, query);
+      return okEnvelope(paged.data as unknown as TRes, paged.meta);
     }
 
     // DASHBOARD
@@ -378,6 +505,22 @@ export class MockRestAdapter implements BackendRestAdapter {
         n.notificationId === id ? { ...n, isRead: true } : n
       );
       return okEnvelope({ updated: true } as unknown as TRes);
+    }
+    if (method === "GET" && path === "notification/tags") {
+      return okEnvelope(
+        [
+          "shipper_name",
+          "vehicle_owner_name",
+          "driver_name",
+          "order_number",
+          "trip_number",
+          "vehicle_number",
+          "pickup_location",
+          "delivery_location",
+          "amount",
+          "expiry_date",
+        ] as unknown as TRes
+      );
     }
     if (method === "POST" && (path === "notification/send" || path === "notification/message")) {
       const created = {
@@ -558,6 +701,120 @@ export class MockRestAdapter implements BackendRestAdapter {
       }
     }
 
+    if (method === "POST" && path === "vehicle/unique-vehicle-number") {
+      const candidate = String(body.vehicleNumber ?? "").trim().toLowerCase();
+      const excludeId = body.vehicleId !== undefined ? Number(body.vehicleId) : undefined;
+      const exists = candidate
+        ? state.vehicles.some(
+            (v) =>
+              v.vehicleNumber.trim().toLowerCase() === candidate &&
+              (excludeId === undefined || v.vehicleId !== excludeId)
+          )
+        : false;
+      return okEnvelope({ isUnique: !exists, available: !exists, exists } as unknown as TRes);
+    }
+
+    if (
+      path === "vehicle/eligible-vehicle-status" ||
+      path.startsWith("vehicle/eligible-vehicle-status/")
+    ) {
+      const statusList = (state.rules.eligibleVehicleStatuses as Array<{
+        id: number;
+        status: string;
+        allowForNewRequests: boolean;
+      }>) ?? [
+        { id: 1, status: "PARK", allowForNewRequests: true },
+        { id: 2, status: "EN_ROUTE", allowForNewRequests: true },
+        { id: 3, status: "JOURNEY_STARTED", allowForNewRequests: false },
+        { id: 4, status: "OFF_DUTY", allowForNewRequests: false },
+      ];
+      if (method === "GET") {
+        return okEnvelope(statusList as unknown as TRes);
+      }
+      const id = extractId(path);
+      const updated = statusList.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              allowForNewRequests:
+                typeof body.allowForNewRequests === "boolean"
+                  ? body.allowForNewRequests
+                  : !item.allowForNewRequests,
+            }
+          : item
+      );
+      state.rules = { ...state.rules, eligibleVehicleStatuses: updated };
+      return okEnvelope({ updated: true, items: updated } as unknown as TRes);
+    }
+
+    if (path === "vehicle/vehicle-checklist-report") {
+      const rows = state.vehicles.map((v) => ({
+        vehicleId: v.vehicleId,
+        vehicleNumber: v.vehicleNumber,
+        vehicleOwner: v.vehicleOwnerName ?? "—",
+        contactNumber: "9801000003",
+        sthaniya: "Kathmandu Metropolitan City",
+        documentChecklist: v.blueBookExpiry && v.insuranceExpiry ? "Complete" : "Pending",
+        gpsDetail: v.status === "OFF_DUTY" ? "Inactive" : "Active",
+        assignedDriver: v.driverName ?? "Unassigned",
+        trackingDetails: v.status,
+      }));
+      const paged = paginate(rows, query);
+      return okEnvelope(paged.data as unknown as TRes, paged.meta);
+    }
+
+    if (path === "vehicle/vehicle-log-history" || path === "vehicle/vehicle-log-history/v2") {
+      const rows = state.trips.map((t, idx) => ({
+        id: idx + 1,
+        date: t.createdAt,
+        vehicleId: t.vehicleId,
+        vehicleNumber: t.vehicleNumber,
+        startDestination: t.pickupLocation,
+        endDestination: t.deliveryLocation,
+        durationHrs: Number((4.5 + idx * 1.2).toFixed(1)),
+        distanceKm: t.estimatedDistanceKm ?? 128 + idx * 34,
+        driverName: t.driverName,
+        avgSpeed: 42 + idx * 3,
+        maxSpeed: 64 + idx * 4,
+        engineHours: Number((4.2 + idx * 1.1).toFixed(1)),
+      }));
+      const paged = paginate(rows, query);
+      return okEnvelope(paged.data as unknown as TRes, paged.meta);
+    }
+
+    if (path === "vehicle/speed-limit") {
+      if (method === "GET") {
+        return okEnvelope(
+          (state.rules.speedLimits ?? [
+            { id: 1, maxSpeed: 60, unit: "KM/H", updatedAt: new Date().toISOString() },
+          ]) as unknown as TRes
+        );
+      }
+      const nextSpeed = Number(body.maxSpeed ?? 60);
+      const nextList = [
+        { id: 1, maxSpeed: nextSpeed, unit: String(body.unit ?? "KM/H"), updatedAt: new Date().toISOString() },
+      ];
+      state.rules = { ...state.rules, maxSpeed: nextSpeed, speedLimits: nextList };
+      return okEnvelope({ updated: true, data: nextList } as unknown as TRes);
+    }
+
+    if (path === "vehicle/document-expiry-day") {
+      if (method === "GET") {
+        return okEnvelope(
+          (state.rules.documentExpiryDays ?? [
+            { id: 1, daysBeforeExpiry: Number(state.rules.expiryDays ?? 15) },
+          ]) as unknown as TRes
+        );
+      }
+      const days = Number(body.daysBeforeExpiry ?? body.days ?? 15);
+      state.rules = {
+        ...state.rules,
+        expiryDays: days,
+        documentExpiryDays: [{ id: 1, daysBeforeExpiry: days }],
+      };
+      return okEnvelope({ updated: true, daysBeforeExpiry: days } as unknown as TRes);
+    }
+
     if (path === "vehicle" || path.startsWith("vehicle/")) {
       const id = extractId(path);
       if (method === "GET") {
@@ -614,7 +871,17 @@ export class MockRestAdapter implements BackendRestAdapter {
       path.startsWith("trip/vehicle-shift") ||
       path.startsWith("trip/vehicle-change/")
     ) {
+      const id = extractId(path);
       if (method === "GET") {
+        if (id) {
+          const found =
+            state.shiftRequests.find(
+              (sr) => sr.shiftRequestId === id || sr.tripId === id
+            ) ?? state.shiftRequests[0];
+          return found
+            ? okEnvelope(found as unknown as TRes)
+            : errEnvelope("NOT_FOUND", "Shift request not found.");
+        }
         const paged = paginate(state.shiftRequests, query);
         return okEnvelope(paged.data as unknown as TRes, paged.meta);
       }
@@ -890,8 +1157,138 @@ export class MockRestAdapter implements BackendRestAdapter {
     }
 
     if (path.startsWith("order/paid-bid/cancel")) {
-      const list = state.bids.filter((b) => b.status === "CANCELLED");
+      if (method === "PUT") {
+        return okEnvelope({ updated: true } as unknown as TRes);
+      }
+      const cancelledBids = state.bids.filter((b) => b.status === "CANCELLED");
+      const list =
+        cancelledBids.length > 0
+          ? cancelledBids.map((b, idx) => ({
+              ...b,
+              orderNumber: `ORD-2026-090${idx + 1}`,
+              requestNumber: `REQ-2026-060${idx + 1}`,
+              pickupLocation: "Birgunj Dry Port",
+              deliveryLocation: "Kalanki, Kathmandu",
+              weight: 18,
+            }))
+          : [
+              {
+                bidId: 991,
+                bidRequestId: 601,
+                orderId: 901,
+                orderNumber: "ORD-2026-0901",
+                requestNumber: "REQ-2026-0601",
+                pickupLocation: "Birgunj Dry Port",
+                deliveryLocation: "Kalanki, Kathmandu",
+                weight: 18,
+                bidAmount: 76000,
+                status: "CANCELLED",
+              },
+            ];
       const paged = paginate(list, query);
+      return okEnvelope(paged.data as unknown as TRes, paged.meta);
+    }
+
+    if (method === "PUT" && path === "order/allow-bid") {
+      const vtId = Number(body.vehicleTypeId ?? 0);
+      state.vehicleTypes = state.vehicleTypes.map((vt) =>
+        vtId === 0 || vt.vehicleTypeId === vtId ? { ...vt, ...body } : vt
+      );
+      return okEnvelope({ updated: true } as unknown as TRes);
+    }
+
+    if (path === "order/estimate-price" || path === "order/apply-estimated-fare") {
+      if (method === "GET") {
+        return okEnvelope(
+          {
+            terai: { ratePerKmPerTon: 6.5, adjustment: 0 },
+            hill: { ratePerKmPerTon: 9.2, adjustment: 5 },
+            estimatedPrice: 68500,
+            ...state.rules,
+          } as unknown as TRes
+        );
+      }
+      state.rules = { ...state.rules, ...body };
+      return okEnvelope({ updated: true, estimatedPrice: 68500, ...body } as unknown as TRes);
+    }
+
+    if (path === "order/matching-criteria" || path.startsWith("order/matching-criteria/")) {
+      const criteriaList = (state.rules.matchingCriteria as Array<Record<string, unknown>>) ?? [
+        {
+          id: 1,
+          criteriaName: "Search Radius",
+          description: "Maximum radius from pickup location to match available vehicles",
+          value: 50,
+          unit: "KM",
+          updatedAt: new Date().toISOString(),
+        },
+        {
+          id: 2,
+          criteriaName: "Bid Window Duration",
+          description: "Default bidding duration for new shipment requests",
+          value: 24,
+          unit: "Hours",
+          updatedAt: new Date().toISOString(),
+        },
+      ];
+      if (method === "GET") {
+        return okEnvelope(criteriaList as unknown as TRes);
+      }
+      const id = extractId(path);
+      const updated = criteriaList.map((c) =>
+        Number(c.id) === id ? { ...c, ...body, updatedAt: new Date().toISOString() } : c
+      );
+      state.rules = { ...state.rules, matchingCriteria: updated };
+      return okEnvelope({ updated: true, items: updated } as unknown as TRes);
+    }
+
+    if (path === "order/transaction-policy" || path.startsWith("order/transaction-policy/")) {
+      const policies = (state.rules.transactionPolicies as Array<Record<string, unknown>>) ?? [
+        {
+          id: 1,
+          userType: "SHIPPER",
+          timeBeforePickup: "12:00",
+          refundPercentage: 85,
+          updatedAt: new Date().toISOString(),
+        },
+        {
+          id: 2,
+          userType: "VEHICLE_OWNER",
+          timeBeforePickup: "06:00",
+          refundPercentage: 90,
+          updatedAt: new Date().toISOString(),
+        },
+      ];
+      if (method === "GET") {
+        return okEnvelope(policies as unknown as TRes);
+      }
+      const id = extractId(path);
+      const updated = policies.map((p) =>
+        Number(p.id) === id ? { ...p, ...body, updatedAt: new Date().toISOString() } : p
+      );
+      state.rules = { ...state.rules, transactionPolicies: updated };
+      return okEnvelope({ updated: true, items: updated } as unknown as TRes);
+    }
+
+    if (
+      path === "order/shipper/report/v2" ||
+      path === "order/shipper/calendar-report/v2" ||
+      path === "order/shipper/dispatch-report/v2"
+    ) {
+      const rows = state.orders.map((o) => ({
+        orderId: o.orderId,
+        orderNumber: o.orderCode,
+        pickupLocation: o.pickup.locationName,
+        deliveryLocation: o.delivery.locationName,
+        pickupDate: o.pickup.date,
+        deliveryDate: o.delivery.date,
+        weight: o.totalWeight,
+        unitName: o.unitName,
+        status: o.status,
+        vehicleCount: o.vehicleSpecifications.length,
+        estimatedPrice: o.estimatedPrice ?? 65000,
+      }));
+      const paged = paginate(rows, query);
       return okEnvelope(paged.data as unknown as TRes, paged.meta);
     }
 
@@ -1127,6 +1524,153 @@ export class MockRestAdapter implements BackendRestAdapter {
         : errEnvelope("NOT_FOUND", "User not found.");
     }
 
+    if (path === "users/new-user" || path.startsWith("users/new-user/")) {
+      const id = extractId(path);
+      if (method === "GET") {
+        if (id) {
+          const found = state.users.find((u) => u.profile.user.userId === id);
+          return found
+            ? okEnvelope(found.profile.user as unknown as TRes)
+            : errEnvelope("NOT_FOUND", "User not found.");
+        }
+        const users = state.users.map((u) => u.profile.user);
+        const paged = paginate(users, query);
+        return okEnvelope(paged.data as unknown as TRes, paged.meta);
+      }
+      if (method === "POST") {
+        const nextId = Date.now() % 100000;
+        const email = String(body.email ?? `admin${nextId}@lodbod.test`);
+        const contactNumber = String(body.contactNumber ?? `980100${nextId % 10000}`);
+        const rawRoleIds = Array.isArray(body.roles)
+          ? body.roles
+          : Array.isArray(body.roleId)
+          ? body.roleId
+          : body.roleId !== undefined
+          ? [body.roleId]
+          : body.role !== undefined
+          ? [body.role]
+          : [1];
+        const parsedIds = rawRoleIds
+          .map((r) => Number(r))
+          .filter((n) => Number.isFinite(n) && n > 0);
+        const matchedRoles = parsedIds
+          .map((rid) => state.roles.find((r) => r.roleId === rid))
+          .filter((r): r is NonNullable<typeof r> => Boolean(r));
+        const assignedRoles = matchedRoles.length > 0 ? matchedRoles : [state.roles[0]];
+        const mergedPermissions = Array.from(
+          new Set(assignedRoles.flatMap((r) => r.permissions))
+        );
+        const created: MockUserRecord = {
+          email,
+          contactNumber,
+          password: "Password123!",
+          loginMethod: "PASSWORD",
+          profile: {
+            tripAccess: true,
+            user: {
+              userId: nextId,
+              firstName: String(body.firstName ?? "New"),
+              middleName: body.middleName ? String(body.middleName) : null,
+              lastName: String(body.lastName ?? "Admin"),
+              email,
+              contactNumber,
+              isApproved: true,
+              isVerified: true,
+              emailVerified: true,
+              roles: assignedRoles.map((role) => ({
+                roleId: role.roleId,
+                roleName: role.roleName,
+                roleCode: role.roleCode,
+                systemDefault: role.systemDefault,
+              })),
+              permissions: mergedPermissions,
+            },
+          },
+        };
+        state.users.unshift(created);
+        return okEnvelope(created.profile.user as unknown as TRes);
+      }
+      if (method === "PUT" && id) {
+        for (const u of state.users) {
+          if (u.profile.user.userId === id) {
+            u.profile.user = {
+              ...u.profile.user,
+              firstName: String(body.firstName ?? u.profile.user.firstName),
+              middleName: body.middleName !== undefined ? (body.middleName as string | null) : u.profile.user.middleName,
+              lastName: String(body.lastName ?? u.profile.user.lastName),
+              email: String(body.email ?? u.profile.user.email),
+              contactNumber: String(body.contactNumber ?? u.profile.user.contactNumber),
+            };
+          }
+        }
+        return okEnvelope({ updated: true } as unknown as TRes);
+      }
+      if (method === "DELETE" && id) {
+        state.users = state.users.filter((u) => u.profile.user.userId !== id);
+        return okEnvelope({ deleted: true } as unknown as TRes);
+      }
+    }
+
+    if (path === "users/delete-requested") {
+      const roleFilter = String(query.userRole ?? "VEHICLE_OWNER").toUpperCase();
+      const rows =
+        roleFilter === "DRIVER"
+          ? state.drivers.slice(0, 1).map((d) => ({
+              userId: d.userId ?? d.driverId,
+              name: d.fullName,
+              contactNumber: d.contactNumber,
+              userRole: "DRIVER",
+              requestDate: new Date().toISOString(),
+            }))
+          : state.vehicleOwners.slice(0, 1).map((vo) => ({
+              userId: vo.userId,
+              name: vo.companyName || vo.fullName,
+              contactNumber: vo.contactNumber,
+              userRole: "VEHICLE_OWNER",
+              requestDate: new Date().toISOString(),
+            }));
+      const paged = paginate(rows, query);
+      return okEnvelope(paged.data as unknown as TRes, paged.meta);
+    }
+
+    if (path === "users/cooling-period" || path.startsWith("users/cooling-period/")) {
+      const list = (state.rules.coolingPeriod as Array<Record<string, unknown>>) ?? [
+        { id: 1, userType: "VEHICLE_OWNER", cancelledOrdersLimit: 3, coolingHours: 24 },
+        { id: 2, userType: "SHIPPER", cancelledOrdersLimit: 3, coolingHours: 24 },
+      ];
+      if (method === "GET") {
+        return okEnvelope(list as unknown as TRes);
+      }
+      const id = extractId(path);
+      const updated = list.map((item) =>
+        Number(item.id) === id ? { ...item, ...body } : item
+      );
+      state.rules = { ...state.rules, coolingPeriod: updated };
+      return okEnvelope({ updated: true, items: updated } as unknown as TRes);
+    }
+
+    if (path.startsWith("users/reset-cooling-period/")) {
+      return okEnvelope({ unlocked: true, reset: true } as unknown as TRes);
+    }
+
+    if (path === "users/trip-access" && method === "POST") {
+      const targetId = Number(body.shipperId ?? body.userId ?? 0);
+      state.shippers = state.shippers.map((s) =>
+        s.shipperId === targetId || s.userId === targetId
+          ? { ...s, tripAccess: Boolean(body.tripAccess ?? true) }
+          : s
+      );
+      return okEnvelope({ updated: true } as unknown as TRes);
+    }
+
+    if (path.startsWith("users/shipper/") && path.endsWith("/flags") && method === "PUT") {
+      const targetId = Number(path.split("/")[2] ?? 0);
+      state.shippers = state.shippers.map((s) =>
+        s.shipperId === targetId || s.userId === targetId ? { ...s, ...body } : s
+      );
+      return okEnvelope({ updated: true } as unknown as TRes);
+    }
+
     if (path === "users" || path.startsWith("users/")) {
       const id = extractId(path);
       if (method === "GET") {
@@ -1210,6 +1754,53 @@ export class MockRestAdapter implements BackendRestAdapter {
     }
 
     if (path.startsWith("subscription/")) {
+      if (path === "subscription/subscription-policy" || path.startsWith("subscription/subscription-policy/")) {
+        const policies = (state.rules.subscriptionPolicies as Array<Record<string, unknown>>) ?? [
+          {
+            id: 1,
+            userType: "VEHICLE_OWNER",
+            timeBeforePickup: "24:00",
+            refundPercentage: 80,
+            updatedAt: new Date().toISOString(),
+          },
+        ];
+        if (method === "GET") return okEnvelope(policies as unknown as TRes);
+        const id = extractId(path);
+        const updated = policies.map((p) => (Number(p.id) === id ? { ...p, ...body } : p));
+        state.rules = { ...state.rules, subscriptionPolicies: updated };
+        return okEnvelope({ updated: true, items: updated } as unknown as TRes);
+      }
+      if (path === "subscription/plan-features" || path.startsWith("subscription/plan-feature/")) {
+        if (method === "GET") {
+          return okEnvelope(
+            state.subscriptions.map((s) => ({
+              planId: s.planId,
+              planName: s.planName,
+              features: s.features,
+            })) as unknown as TRes
+          );
+        }
+        return okEnvelope({ updated: true } as unknown as TRes);
+      }
+      if (path === "subscription/plan-price" || path.startsWith("subscription/plan-price/")) {
+        if (method === "GET") {
+          return okEnvelope(
+            state.subscriptions.flatMap((s) =>
+              s.prices.map((p) => ({ ...p, planId: s.planId, planName: s.planName }))
+            ) as unknown as TRes
+          );
+        }
+        return okEnvelope({ updated: true } as unknown as TRes);
+      }
+      if (path === "subscription/expiry-reminder" || path.startsWith("subscription/expiry-reminder/")) {
+        if (method === "GET") {
+          return okEnvelope(
+            (state.rules.subscriptionReminders ?? [{ id: 1, daysBeforeExpiry: 7 }]) as unknown as TRes
+          );
+        }
+        state.rules = { ...state.rules, subscriptionReminders: [{ id: 1, ...body }] };
+        return okEnvelope({ updated: true } as unknown as TRes);
+      }
       if (method === "GET") {
         return okEnvelope(state.subscriptions as unknown as TRes);
       }
@@ -1229,6 +1820,70 @@ export class MockRestAdapter implements BackendRestAdapter {
     }
 
     if (path.startsWith("payment/")) {
+      if (path === "payment/payment-log" && method === "GET") {
+        const table = String(query.table ?? "SP").toUpperCase();
+        const typeMatch = table === "TP" ? "TRANSACTION" : table === "PP" ? "POINT_PURCHASE" : "SUBSCRIPTION";
+        const filtered = state.payments.filter((p) => p.paymentType === typeMatch);
+        const rows = filtered.map((p) => ({
+          ...p,
+          transactionId: p.txnId ?? p.validationTraceId,
+          vehicleNumber:
+            p.paymentType === "POINT_PURCHASE" ? "—" : p.referenceCode ?? "Ma Pra-03-001-Kha-4821",
+          vehicleOwnerName: p.payerName ?? "Narayani Freight Carriers",
+          vehicleOwnerContactNumber: "9801000003",
+          planName: p.paymentType === "SUBSCRIPTION" ? "Gold" : "—",
+          duration: p.paymentType === "SUBSCRIPTION" ? "1 Year" : "—",
+          paymentMethod: p.partner,
+        }));
+        const paged = paginate(rows, query);
+        return okEnvelope(paged.data as unknown as TRes, paged.meta);
+      }
+      if (path === "payment/commission-report" && method === "GET") {
+        const partnerQuery = String(query.paymentPartner ?? "").toUpperCase();
+        const rows = [
+          {
+            id: 1,
+            paymentBy: "Narayani Freight Carriers",
+            commissionType: "PERCENTAGE",
+            paymentType: "SUBSCRIPTION",
+            paymentPartner: "Connect IPS",
+            totalAmount: 15000,
+            commissionAmount: 225,
+            netReceivedAmount: 14775,
+            createdAt: "2026-12-20T10:30:00Z",
+          },
+          {
+            id: 2,
+            paymentBy: "Himalayan Cement & Steel Distributors",
+            commissionType: "FLAT",
+            paymentType: "TRANSACTION",
+            paymentPartner: "Nepal Pay",
+            totalAmount: 68500,
+            commissionAmount: 150,
+            netReceivedAmount: 68350,
+            createdAt: "2026-12-22T14:15:00Z",
+          },
+        ].filter(
+          (r) => !partnerQuery || r.paymentPartner.toUpperCase() === partnerQuery
+        );
+        const paged = paginate(rows, query);
+        return okEnvelope(paged.data as unknown as TRes, paged.meta);
+      }
+      if (path.startsWith("payment/point/") && method === "GET") {
+        const rows = [
+          {
+            id: 1,
+            amount: 5000,
+            pointValue: 500,
+            updatedValue: 1250,
+            transactionDate: "2026-12-18T11:00:00Z",
+            remarks: "Point purchase via Connect IPS",
+            invoiceNumber: "INV-PT-2026-01",
+          },
+        ];
+        const paged = paginate(rows, query);
+        return okEnvelope(paged.data as unknown as TRes, paged.meta);
+      }
       if (path === "payment/payment-partners" && method === "GET") {
         return okEnvelope([] as unknown as TRes);
       }
@@ -1362,10 +2017,110 @@ export class MockRestAdapter implements BackendRestAdapter {
         state.contents.unshift(next);
         return okEnvelope(next as unknown as TRes);
       }
+      if (method === "PUT" && id) {
+        state.contents = state.contents.map((c) =>
+          c.contentId === id ? { ...c, ...body } : c
+        );
+        return okEnvelope({ updated: true } as unknown as TRes);
+      }
+      if (method === "DELETE" && id) {
+        state.contents = state.contents.filter((c) => c.contentId !== id);
+        return okEnvelope({ deleted: true } as unknown as TRes);
+      }
+    }
+
+    if (path.startsWith("rule/")) {
+      if (path === "rule/distance-based") {
+        const rows = (state.rules.distanceRules as Array<Record<string, unknown>>) ?? [
+          { id: 1, minDistance: 0, maxDistance: 100, minKm: 0, maxKm: 100, fee: 500 },
+          { id: 2, minDistance: 101, maxDistance: 500, minKm: 101, maxKm: 500, fee: 1200 },
+        ];
+        if (method === "GET") return okEnvelope(rows as unknown as TRes);
+        if (method === "DELETE") {
+          state.rules = { ...state.rules, distanceRules: [] };
+          return okEnvelope({ deleted: true } as unknown as TRes);
+        }
+        if (method === "PUT") {
+          let nextRows: Array<Record<string, unknown>>;
+          if (Array.isArray(body.rules)) {
+            nextRows = body.rules as Array<Record<string, unknown>>;
+          } else if (body.id !== undefined) {
+            nextRows = rows.map((r) => (r.id === body.id ? { ...r, ...body } : r));
+          } else if (rows.length > 0) {
+            nextRows = rows.map((r, idx) =>
+              idx === rows.length - 1 ? { ...r, ...body } : r
+            );
+          } else {
+            nextRows = [{ id: Date.now() % 10000, ...body }];
+          }
+          state.rules = { ...state.rules, distanceRules: nextRows };
+          return okEnvelope(nextRows as unknown as TRes);
+        }
+        const nextRows = Array.isArray(body.rules)
+          ? (body.rules as Array<Record<string, unknown>>)
+          : [...rows, { id: Date.now() % 10000, ...body }];
+        state.rules = { ...state.rules, distanceRules: nextRows };
+        return okEnvelope(nextRows as unknown as TRes);
+      }
+      if (path === "rule/incremental-based") {
+        const rows = (state.rules.incrementalRules as Array<Record<string, unknown>>) ?? [
+          { id: 1, baseKm: 50, baseFee: 400, incrementKm: 10, incrementFee: 50, perTonPerKm: 50 },
+        ];
+        if (method === "GET") return okEnvelope(rows as unknown as TRes);
+        state.rules = { ...state.rules, incrementalRules: [body] };
+        return okEnvelope({ updated: true } as unknown as TRes);
+      }
+      if (path === "rule/percentage-based") {
+        const val = (state.rules.percentageRule as Record<string, unknown>) ?? {
+          percentage: 2.5,
+          feePercentage: 2.5,
+        };
+        if (method === "GET") return okEnvelope(val as unknown as TRes);
+        state.rules = { ...state.rules, percentageRule: body };
+        return okEnvelope({ updated: true, ...body } as unknown as TRes);
+      }
+      if (path === "rule/vehicle-type") {
+        const rows = (state.rules.vehicleTypeRules as Array<Record<string, unknown>>) ??
+          state.vehicleTypes.map((vt) => ({
+            vehicleTypeId: vt.vehicleTypeId,
+            vehicleTypeName: vt.name,
+            applicableRule: "DISTANCE_BASED",
+            rule: "distance_based",
+            adjustment: 0,
+            minLimit: 500,
+            maxLimit: 10000,
+          }));
+        if (method === "GET") return okEnvelope(rows as unknown as TRes);
+        state.rules = { ...state.rules, vehicleTypeRules: body.rules ?? rows };
+        return okEnvelope({ updated: true } as unknown as TRes);
+      }
+      if (path === "rule/status") {
+        const statuses = (state.rules.ruleStatuses as Array<{ title: string; isActive: boolean }>) ?? [
+          { title: "transaction_fee_rule", isActive: true },
+          { title: "distance_based_rule", isActive: true },
+        ];
+        if (method === "GET") {
+          return okEnvelope(statuses as unknown as TRes);
+        }
+        const title = String(body.title ?? "transaction_fee_rule");
+        const isActive =
+          typeof body.isActive === "boolean" ? body.isActive : Boolean(body.active ?? true);
+        const existingIdx = statuses.findIndex((s) => s.title === title);
+        const nextStatuses =
+          existingIdx >= 0
+            ? statuses.map((s, idx) => (idx === existingIdx ? { title, isActive } : s))
+            : [...statuses, { title, isActive }];
+        state.rules = { ...state.rules, ruleStatuses: nextStatuses };
+        return okEnvelope(nextStatuses as unknown as TRes);
+      }
+      if (method === "GET") {
+        return okEnvelope(state.rules as unknown as TRes);
+      }
+      state.rules = { ...state.rules, ...body };
+      return okEnvelope(state.rules as unknown as TRes);
     }
 
     if (
-      path.startsWith("rule/") ||
       path.startsWith("vehicle/speed-limit") ||
       path.startsWith("vehicle/document-expiry-day") ||
       path.startsWith("order/apply-estimated-fare") ||

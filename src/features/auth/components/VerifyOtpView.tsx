@@ -30,8 +30,9 @@ export function VerifyOtpView({ mode }: VerifyOtpViewProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
 
+  const paramHashValue = searchParams.get("hashValue") || "";
   const paramUsername =
-    searchParams.get("username") || searchParams.get("hashValue") || "";
+    searchParams.get("username") || paramHashValue || "";
   const methodParam = searchParams.get("method") || "";
   const fromLogin = searchParams.get("fromLogin") === "1";
 
@@ -105,7 +106,10 @@ export function VerifyOtpView({ mode }: VerifyOtpViewProps) {
           ? "LOGIN"
           : "REGISTER";
 
-      const res = await bffFetch<{ profile: UserProfile | null }, VerifyOtpRequest>(
+      const res = await bffFetch<
+        { profile: UserProfile | null; resetToken?: string },
+        VerifyOtpRequest
+      >(
         "/api/bff/auth/verify-otp",
         {
           method: "POST",
@@ -118,15 +122,18 @@ export function VerifyOtpView({ mode }: VerifyOtpViewProps) {
       );
 
       if (!res.success) {
-        setErrorMsg(res.error?.message || "Invalid verification code.");
+        const msg = res.error?.message || "Invalid verification code.";
+        setErrorMsg(msg);
+        message.error(msg);
         return;
       }
 
       if (mode === "username") {
         message.success("OTP verified! Please set your new password.");
+        const resetToken = res.data?.resetToken || values.otp.trim();
         router.push(
           `/resetPassword?username=${encodeURIComponent(targetUsername)}&token=${encodeURIComponent(
-            values.otp.trim()
+            resetToken
           )}`
         );
         return;
@@ -175,9 +182,13 @@ export function VerifyOtpView({ mode }: VerifyOtpViewProps) {
     }
     setResending(true);
     try {
+      const resendBody =
+        mode === "email" && paramHashValue && !searchParams.get("username")
+          ? { hashValue: paramHashValue }
+          : { username: targetUsername };
       const res = await bffProxy("auth/send-code", {
         method: "POST",
-        body: { username: targetUsername },
+        body: resendBody,
       });
       if (res.success) {
         message.success("OTP resent successfully. Please check your device.");
@@ -254,6 +265,7 @@ export function VerifyOtpView({ mode }: VerifyOtpViewProps) {
         <Form
           form={form}
           layout="vertical"
+          onValuesChange={() => setErrorMsg(null)}
           onFinish={(vals) => void handleVerify(vals)}
           requiredMark={false}
         >

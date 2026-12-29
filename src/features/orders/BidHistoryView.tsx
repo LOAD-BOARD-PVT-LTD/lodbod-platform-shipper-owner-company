@@ -6,19 +6,18 @@ import type { ColumnsType } from "antd/es/table";
 import { useSearchParams } from "next/navigation";
 import type { BidItemDto, OrderDto } from "@/core/contracts/domain";
 import { color } from "@/core/theme/tokens";
+import { appMessage as message } from "@/core/theme/feedback";
 import ConfirmModal from "@/features/shared/components/ConfirmModal";
 import DataTable from "@/features/shared/components/DataTable";
 import MapCanvas from "@/features/shared/components/MapCanvas";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
-import { unwrapList } from "@/features/users-roles/utils";
 import { bffProxy } from "@/features/shared/utils/bffClient";
+import { unwrapList } from "@/features/users-roles/utils";
 import { formatNpr } from "./constants";
-import { appMessage as message } from "@/core/theme/feedback";
 
 export function BidHistoryView({ id }: { id: string }) {
   const searchParams = useSearchParams();
-  // Graceful fallback if ?bidRequestId= is omitted
   const bidRequestIdParam = searchParams.get("bidRequestId");
 
   const [loading, setLoading] = useState(true);
@@ -70,19 +69,18 @@ export function BidHistoryView({ id }: { id: string }) {
   const filteredBids = useMemo(() => {
     const numId = Number(id);
     const reqNum = bidRequestIdParam ? Number(bidRequestIdParam) : null;
-    const matched = bids.filter((b) => {
+    return bids.filter((b) => {
       if (reqNum && Number.isFinite(reqNum)) {
         return b.bidRequestId === reqNum || b.orderId === numId;
       }
       return b.orderId === numId || b.bidRequestId === numId;
     });
-    return matched.length > 0 ? matched : bids;
   }, [bids, id, bidRequestIdParam]);
 
   const handleCancelOrder = async () => {
     setCancelling(true);
     try {
-      const res = await bffProxy(`order/${id}`, {
+      const res = await bffProxy(`order/cancel/${id}`, {
         method: "PUT",
         body: { status: "CANCELLED" },
       });

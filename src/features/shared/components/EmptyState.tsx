@@ -2,6 +2,7 @@
 
 import React from "react";
 import { Button, Empty } from "antd";
+import { color } from "@/core/theme/tokens";
 
 export interface EmptyStateProps {
   title?: string;
@@ -19,10 +20,13 @@ export function EmptyState({
   return (
     <div style={{ padding: "40px 16px", textAlign: "center" }}>
       <Empty
+        image={Empty.PRESENTED_IMAGE_SIMPLE}
         description={
           <div>
-            <div style={{ fontWeight: 600, marginBottom: 4 }}>{title}</div>
-            <div style={{ fontSize: 13, color: "#606a71" }}>{description}</div>
+            <div style={{ fontWeight: 600, fontSize: 14, color: color.TEXT_COLOR, marginBottom: 4 }}>
+              {title}
+            </div>
+            <div style={{ fontSize: 13, color: color.CONTENT }}>{description}</div>
           </div>
         }
       >

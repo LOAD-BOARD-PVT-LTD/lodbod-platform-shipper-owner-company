@@ -6,66 +6,64 @@ import {
   EditOutlined,
   EnvironmentOutlined,
   PlusOutlined,
-  } from "@ant-design/icons";
-import { Button,
-  Card,
-  Col,
-  Row,
-  Space,
-  Typography,
-} from "antd";
+} from "@ant-design/icons";
+import { Button, Card, Col, Form, Input, Row, Space, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useRouter } from "next/navigation";
+import { appMessage as message } from "@/core/theme/feedback";
 import { color } from "@/core/theme/tokens";
 import ConfirmModal from "@/features/shared/components/ConfirmModal";
 import DataTable from "@/features/shared/components/DataTable";
+import FilterDrawer from "@/features/shared/components/FilterDrawer";
 import MapCanvas from "@/features/shared/components/MapCanvas";
 import PageHeader from "@/features/shared/components/PageHeader";
-import StatusTag from "@/features/shared/components/StatusTag";
 import { unwrapList } from "@/features/users-roles/utils";
 import { fleetApi } from "../../api/fleetApi";
 import {
   normalizeCheckpoint,
   type NormalizedCheckpoint,
 } from "../../api/fleetNormalizers";
-import { appMessage as message } from "@/core/theme/feedback";
 
 export function VirtualCheckpointListView() {
   const router = useRouter();
   const [checkpoints, setCheckpoints] = useState<NormalizedCheckpoint[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [draftAddress, setDraftAddress] = useState("");
+  const [appliedAddress, setAppliedAddress] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<NormalizedCheckpoint | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  const fetchCheckpoints = useCallback(async () => {
+    const res = await fleetApi.listCheckpoints({ page: 1, limit: 100 });
+    if (res.success && res.data) {
+      return unwrapList<unknown>(res.data, [
+        "items",
+        "allCheckpoints",
+        "checkpoints",
+        "data",
+      ]).map(normalizeCheckpoint);
+    }
+    return null;
+  }, []);
 
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fleetApi.listCheckpoints({ page: 1, limit: 100 });
-      if (res.success && res.data) {
-        setCheckpoints(
-          unwrapList<unknown>(res.data, ["items", "checkpoints", "data"]).map(
-            normalizeCheckpoint
-          )
-        );
-      }
+      const list = await fetchCheckpoints();
+      if (list) setCheckpoints(list);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [fetchCheckpoints]);
 
   useEffect(() => {
     let active = true;
     (async () => {
       try {
-        const res = await fleetApi.listCheckpoints({ page: 1, limit: 100 });
-        if (active && res.success && res.data) {
-          setCheckpoints(
-            unwrapList<unknown>(res.data, ["items", "checkpoints", "data"]).map(
-              normalizeCheckpoint
-            )
-          );
-        }
+        const list = await fetchCheckpoints();
+        if (active && list) setCheckpoints(list);
       } finally {
         if (active) setLoading(false);
       }
@@ -73,13 +71,20 @@ export function VirtualCheckpointListView() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [fetchCheckpoints]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return checkpoints;
-    return checkpoints.filter((c) => c.name.toLowerCase().includes(q));
-  }, [checkpoints, search]);
+    const fa = appliedAddress.trim().toLowerCase();
+    return checkpoints.filter((c) => {
+      if (fa && !(c.address ?? "").toLowerCase().includes(fa)) return false;
+      if (!q) return true;
+      return (
+        c.name.toLowerCase().includes(q) ||
+        (c.address ?? "").toLowerCase().includes(q)
+      );
+    });
+  }, [checkpoints, search, appliedAddress]);
 
   const handleDelete = async () => {
     if (!deleteTarget) return;
@@ -87,7 +92,7 @@ export function VirtualCheckpointListView() {
     try {
       const res = await fleetApi.deleteCheckpoint(deleteTarget.checkpointId);
       if (res.success) {
-        message.success("Virtual checkpoint deleted");
+        message.success("Virtual checkpoint deleted successfully");
         setDeleteTarget(null);
         await loadData();
       } else {
@@ -131,26 +136,9 @@ export function VirtualCheckpointListView() {
     },
     {
       title: "Address",
-      dataIndex: "address",
       key: "address",
-      render: (val?: string) => val || "—",
-    },
-    {
-      title: "Coordinates",
-      key: "coords",
-      render: (_, r) => `${r.latitude.toFixed(5)}, ${r.longitude.toFixed(5)}`,
-    },
-    {
-      title: "Geofence Radius",
-      dataIndex: "radiusMeters",
-      key: "radiusMeters",
-      render: (val: number) => `${val} m`,
-    },
-    {
-      title: "Status",
-      dataIndex: "status",
-      key: "status",
-      render: (val: string) => <StatusTag status={val} />,
+      render: (_, r) =>
+        r.address || `${r.latitude.toFixed(5)}, ${r.longitude.toFixed(5)}`,
     },
     {
       title: "Action",
@@ -183,16 +171,16 @@ export function VirtualCheckpointListView() {
   return (
     <div>
       <PageHeader
-        title="Virtual Checkpoints"
-        subtitle="Configure geofenced highway checkpoints and radius zones"
-        breadcrumbs={[{ title: "Dashboard", href: "/" }, { title: "Virtual Checkpoints" }]}
+        title="Virtual Checkpoint"
+        subtitle="Create and manage virtual checkpoint."
+        breadcrumbs={[{ title: "Dashboard", href: "/" }, { title: "Virtual Checkpoint" }]}
         extra={
           <Button
             type="primary"
             icon={<PlusOutlined />}
             onClick={() => router.push("/virtual-checkpoint/create")}
           >
-            Create Checkpoint
+            + Create New Virtual Checkpoint
           </Button>
         }
       />
@@ -205,15 +193,18 @@ export function VirtualCheckpointListView() {
             dataSource={filtered}
             loading={loading}
             searchValue={search}
-            searchPlaceholder="Search checkpoint name..."
+            searchPlaceholder="Search checkpoint name or address..."
             onSearchChange={setSearch}
+            onOpenFilter={() => setFilterOpen(true)}
+            activeFilterCount={appliedAddress ? 1 : 0}
             onRefresh={() => void loadData()}
+            scrollX={600}
           />
         </Col>
         <Col xs={24} xl={10}>
           <Card
             title="Geofence Coverage Map"
-            style={{ borderRadius: 10, borderColor: color.BORDER_GREY }}
+            style={{ borderRadius: 12, borderColor: color.BORDER_GREY }}
           >
             <MapCanvas
               key={`cp-list-${filtered.length}`}
@@ -226,13 +217,38 @@ export function VirtualCheckpointListView() {
                 lat: cp.latitude,
                 lng: cp.longitude,
                 title: cp.name,
-                subtitle: `Radius: ${cp.radiusMeters}m`,
+                subtitle: cp.address || `Radius: ${cp.radiusMeters}m`,
                 color: color.PRIMARY,
               }))}
             />
           </Card>
         </Col>
       </Row>
+
+      <FilterDrawer
+        open={filterOpen}
+        title="Filter Virtual Checkpoint"
+        onClose={() => setFilterOpen(false)}
+        onApply={() => {
+          setAppliedAddress(draftAddress);
+          setFilterOpen(false);
+        }}
+        onReset={() => {
+          setDraftAddress("");
+          setAppliedAddress("");
+          setFilterOpen(false);
+        }}
+      >
+        <Form layout="vertical">
+          <Form.Item label="Address">
+            <Input
+              placeholder="Filter by address..."
+              value={draftAddress}
+              onChange={(e) => setDraftAddress(e.target.value)}
+            />
+          </Form.Item>
+        </Form>
+      </FilterDrawer>
 
       <ConfirmModal
         open={Boolean(deleteTarget)}

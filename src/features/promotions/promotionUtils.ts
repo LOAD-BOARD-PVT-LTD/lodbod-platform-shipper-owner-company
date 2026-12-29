@@ -9,6 +9,10 @@ export interface NormalizedPromotion extends PromotionCodeDto {
   appliedTo: string[];
   notifyThrow: string[];
   isActive: boolean;
+  appliedBy?: string;
+  appliedUserContact?: string;
+  discountAmount?: number;
+  usedAt?: string;
 }
 
 export interface PromotionFormInput {
@@ -72,38 +76,91 @@ function toDateOnlyString(value: unknown, fallback: string): string {
 }
 
 export function normalizePromotion(raw: unknown): NormalizedPromotion {
-  const obj = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const outer = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const nestedPromo =
+    outer.promotion && typeof outer.promotion === "object"
+      ? (outer.promotion as Record<string, unknown>)
+      : null;
+  const obj: Record<string, unknown> = nestedPromo ? { ...nestedPromo, ...outer } : outer;
 
-  const idNum = Number(obj.promotionId ?? obj.promotion_id ?? obj.id ?? 0);
+  const userObj =
+    outer.user && typeof outer.user === "object"
+      ? (outer.user as Record<string, unknown>)
+      : null;
+  const userCompany =
+    userObj?.company && typeof userObj.company === "object"
+      ? (userObj.company as Record<string, unknown>)
+      : null;
+  const appliedBy = userObj
+    ? String(
+        userCompany?.companyName ??
+          ([userObj.firstName, userObj.middleName, userObj.lastName]
+            .filter(Boolean)
+            .join(" ") ||
+            userObj.email ||
+            "")
+      )
+    : undefined;
+  const appliedUserContact = userObj?.contactNumber
+    ? String(userObj.contactNumber)
+    : undefined;
+  const discountAmount = toOptionalNumber(
+    outer.discountAmount ?? outer.discount_amount ?? nestedPromo?.discountAmount
+  );
+  const usedAt = outer.usedAt ?? outer.used_at ?? outer.appliedAt ?? outer.applied_at;
+
+  const idNum = Number(
+    obj.promotionId ?? obj.promotion_id ?? nestedPromo?.promotionId ?? obj.id ?? 0
+  );
   const promotionId = Number.isFinite(idNum) ? idNum : 0;
 
-  const code = String(obj.code ?? "").trim();
+  const code = String(nestedPromo?.code ?? obj.code ?? "").trim();
   const title = String(
-    obj.promotionName ?? obj.promotion_name ?? obj.title ?? code
+    nestedPromo?.promotionName ??
+      nestedPromo?.promotion_name ??
+      obj.promotionName ??
+      obj.promotion_name ??
+      obj.title ??
+      code
   ).trim();
 
   const rawType = String(
-    obj.promotionType ?? obj.promotion_type ?? obj.discountType ?? obj.discount_type ?? "percentage"
+    nestedPromo?.promotionType ??
+      nestedPromo?.promotion_type ??
+      obj.promotionType ??
+      obj.promotion_type ??
+      obj.discountType ??
+      obj.discount_type ??
+      "percentage"
   )
     .trim()
     .toLowerCase();
   const discountType: "PERCENTAGE" | "FLAT" =
     rawType === "percentage" || rawType === "percent" ? "PERCENTAGE" : "FLAT";
 
-  const discountVal = Number(obj.discountValue ?? obj.discount_value ?? 0);
+  const discountVal = Number(
+    nestedPromo?.discountValue ?? obj.discountValue ?? obj.discount_value ?? discountAmount ?? 0
+  );
   const discountValue = Number.isFinite(discountVal) ? discountVal : 0;
 
   const maxDiscount = toOptionalNumber(
-    obj.maxDiscountAmount ?? obj.max_discount_amount ?? obj.maxDiscount ?? obj.max_discount
+    obj.maxDiscountAmount ??
+      obj.max_discount_amount ??
+      obj.maxDiscount ??
+      obj.max_discount ??
+      nestedPromo?.maxDiscountAmount
   );
   const minOrderAmount = toOptionalNumber(
     obj.minTransactionAmount ??
       obj.min_transaction_amount ??
       obj.minOrderAmount ??
-      obj.min_order_amount
+      obj.min_order_amount ??
+      nestedPromo?.minTransactionAmount
   );
 
-  const rawLimitType = String(obj.usageLimitType ?? obj.usage_limit_type ?? "multiple")
+  const rawLimitType = String(
+    nestedPromo?.usageLimitType ?? obj.usageLimitType ?? obj.usage_limit_type ?? "multiple"
+  )
     .trim()
     .toLowerCase();
   const usageLimitType: UsageLimitType =
@@ -115,21 +172,35 @@ export function normalizePromotion(raw: unknown): NormalizedPromotion {
   const usedCountNum = Number(obj.usedCount ?? obj.used_count ?? 0);
   const usedCount = Number.isFinite(usedCountNum) ? usedCountNum : 0;
 
-  const appliedTo = toStringArray(obj.appliedTo ?? obj.applied_to);
+  const appliedTo = toStringArray(
+    obj.appliedTo ?? obj.applied_to ?? nestedPromo?.appliedTo
+  );
   const notifyThrow = toStringArray(
-    obj.notifyThrow ?? obj.notify_throw ?? obj.notifyChannels ?? obj.notify_channels
+    obj.notifyThrow ??
+      obj.notify_throw ??
+      obj.notifyChannels ??
+      obj.notify_channels ??
+      nestedPromo?.notifyThrow
   );
 
   const validFrom = toDateOnlyString(
-    obj.startDate ?? obj.start_date ?? obj.validFrom ?? obj.valid_from,
+    obj.startDate ??
+      obj.start_date ??
+      obj.validFrom ??
+      obj.valid_from ??
+      nestedPromo?.startDate,
     ""
   );
   const validTo = toDateOnlyString(
-    obj.endDate ?? obj.end_date ?? obj.validTo ?? obj.valid_to,
+    obj.endDate ??
+      obj.end_date ??
+      obj.validTo ??
+      obj.valid_to ??
+      nestedPromo?.endDate,
     ""
   );
 
-  const rawStatus = String(obj.status ?? "").trim().toUpperCase();
+  const rawStatus = String(obj.status ?? nestedPromo?.status ?? "").trim().toUpperCase();
   const hasIsActive = "isActive" in obj || "is_active" in obj;
   const isActive = hasIsActive
     ? Boolean(obj.isActive ?? obj.is_active)
@@ -162,6 +233,10 @@ export function normalizePromotion(raw: unknown): NormalizedPromotion {
     appliedTo,
     notifyThrow,
     isActive,
+    ...(appliedBy ? { appliedBy } : {}),
+    ...(appliedUserContact ? { appliedUserContact } : {}),
+    ...(discountAmount !== undefined ? { discountAmount } : {}),
+    ...(typeof usedAt === "string" && usedAt ? { usedAt } : {}),
   };
 }
 

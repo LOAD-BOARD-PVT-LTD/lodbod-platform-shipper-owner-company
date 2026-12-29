@@ -9,7 +9,7 @@ import {
   MailOutlined,
   MessageOutlined,
   PlusOutlined,
-  } from "@ant-design/icons";
+} from "@ant-design/icons";
 import {
   Button,
   Checkbox,
@@ -19,22 +19,24 @@ import {
   Space,
   Switch,
   Tabs,
+  Tag,
   Tooltip,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useRouter } from "next/navigation";
 import { hasPermission, isPlatformAdmin, isVehicleOwner } from "@/core/auth/rbac";
-import type { PromotionCodeDto } from "@/core/contracts/domain";
 import { useAppStore } from "@/core/store/useAppStore";
+import { appMessage as message } from "@/core/theme/feedback";
 import { color } from "@/core/theme/tokens";
 import ConfirmModal from "@/features/shared/components/ConfirmModal";
 import DataTable from "@/features/shared/components/DataTable";
+import FilterDrawer from "@/features/shared/components/FilterDrawer";
+import { convertAdToBs } from "@/features/shared/components/NepaliDateInput";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
 import { bffProxy } from "@/features/shared/utils/bffClient";
-import { formatDateOnly, unwrapList } from "@/features/users-roles/utils";
-import { appMessage as message } from "@/core/theme/feedback";
-import { normalizePromotion } from "./promotionUtils";
+import { formatDateOnly, formatDateTime, unwrapList } from "@/features/users-roles/utils";
+import { normalizePromotion, type NormalizedPromotion } from "./promotionUtils";
 
 export function PromotionsListView() {
   const router = useRouter();
@@ -45,14 +47,17 @@ export function PromotionsListView() {
   const [activeTab, setActiveTab] = useState<string>(
     adminMode ? "all" : ownerMode ? "applicable" : "applied"
   );
-  const [rows, setRows] = useState<PromotionCodeDto[]>([]);
+  const [rows, setRows] = useState<NormalizedPromotion[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<string | undefined>();
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [draftStatus, setDraftStatus] = useState<string | undefined>();
   const [toggleTarget, setToggleTarget] = useState<{
-    promo: PromotionCodeDto;
+    promo: NormalizedPromotion;
     active: boolean;
   } | null>(null);
-  const [alertTarget, setAlertTarget] = useState<PromotionCodeDto | null>(null);
+  const [alertTarget, setAlertTarget] = useState<NormalizedPromotion | null>(null);
   const [saving, setSaving] = useState(false);
   const [alertForm] = Form.useForm();
 
@@ -61,12 +66,23 @@ export function PromotionsListView() {
 
   const fetchPromos = useCallback(async () => {
     try {
-      const res = await bffProxy<unknown>("promotion/promo-code", {
-        query: { scope: activeTab },
-      });
+      const res =
+        activeTab === "applied"
+          ? await bffProxy<unknown>("promotion/applied-promo-codes")
+          : activeTab === "applicable"
+          ? await bffProxy<unknown>("promotion/applicable-promo-codes")
+          : await bffProxy<unknown>("promotion/promo-code");
       if (res.success && res.data) {
-        const list = unwrapList<unknown>(res.data, ["promotions", "items"]);
+        const list = unwrapList<unknown>(res.data, [
+          "promotions",
+          "appliedPromoCodes",
+          "applicablePromoCodes",
+          "items",
+          "data",
+        ]);
         setRows(list.map((item) => normalizePromotion(item)));
+      } else {
+        setRows([]);
       }
     } finally {
       setLoading(false);
@@ -79,17 +95,20 @@ export function PromotionsListView() {
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return rows;
-    return rows.filter(
-      (p) =>
+    return rows.filter((p) => {
+      if (statusFilter && p.status !== statusFilter) return false;
+      if (!q) return true;
+      return (
         (p.code ?? "").toLowerCase().includes(q) ||
-        (p.title ?? "").toLowerCase().includes(q)
-    );
-  }, [rows, search]);
+        (p.title ?? "").toLowerCase().includes(q) ||
+        (p.appliedBy ?? "").toLowerCase().includes(q)
+      );
+    });
+  }, [rows, search, statusFilter]);
 
   const copyCode = (code: string) => {
     void navigator.clipboard?.writeText(code);
-    message.success(`Copied promo code: ${code}`);
+    message.success(`Copied: ${code}`);
   };
 
   const handleToggleStatus = async () => {
@@ -105,11 +124,13 @@ export function PromotionsListView() {
         setRows((prev) =>
           prev.map((p) =>
             p.promotionId === toggleTarget.promo.promotionId
-              ? { ...p, status: nextStatus }
+              ? { ...p, status: nextStatus, isActive: toggleTarget.active }
               : p
           )
         );
         message.success(`Promotion ${toggleTarget.active ? "activated" : "deactivated"}.`);
+      } else {
+        message.error(res.error?.message ?? "Failed to update promotion status.");
       }
     } finally {
       setSaving(false);
@@ -149,7 +170,7 @@ export function PromotionsListView() {
     }
   };
 
-  const columns: ColumnsType<PromotionCodeDto> = [
+  const columns: ColumnsType<NormalizedPromotion> = [
     {
       title: "S.N.",
       key: "sn",
@@ -157,7 +178,7 @@ export function PromotionsListView() {
       render: (_, __, idx) => idx + 1,
     },
     {
-      title: "Promotion Title",
+      title: "Promotion Name",
       dataIndex: "title",
       key: "title",
       render: (t: string) => <span style={{ fontWeight: 600 }}>{t}</span>,
@@ -169,12 +190,14 @@ export function PromotionsListView() {
       render: (code: string) => (
         <Space>
           <code
+            onClick={() => copyCode(code)}
             style={{
               backgroundColor: "#f5f5f5",
               padding: "3px 8px",
               borderRadius: 4,
               border: "1px solid #e4e4e4",
               fontWeight: 600,
+              cursor: "pointer",
             }}
           >
             {code}
@@ -189,28 +212,64 @@ export function PromotionsListView() {
       ),
     },
     {
-      title: "Discount",
-      key: "discount",
+      title: "Discount Value",
+      key: "discountValue",
       render: (_, r) =>
         r.discountType === "PERCENTAGE"
           ? `${Number(r.discountValue ?? 0)}%${r.maxDiscount ? ` (Max NPR ${r.maxDiscount.toLocaleString()})` : ""}`
           : `NPR ${Number(r.discountValue ?? 0).toLocaleString()}`,
     },
     {
-      title: "Min Order",
-      dataIndex: "minOrderAmount",
-      key: "minOrderAmount",
-      render: (v?: number) => (v ? `NPR ${v.toLocaleString()}` : "None"),
+      title: "Applied To",
+      key: "appliedTo",
+      render: (_, r) =>
+        r.appliedTo.length > 0 ? (
+          <Space wrap size={4}>
+            {r.appliedTo.map((item) => (
+              <Tag key={item}>
+                {item.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())}
+              </Tag>
+            ))}
+          </Space>
+        ) : (
+          "All Fees"
+        ),
     },
     {
-      title: "Validity",
-      key: "validity",
-      render: (_, r) => `${formatDateOnly(r.validFrom)} → ${formatDateOnly(r.validTo)}`,
+      title: "Usage Limit",
+      key: "usageLimit",
+      render: (_, r) =>
+        r.usageLimitType === "unlimited"
+          ? `${r.usedCount} / Unlimited`
+          : r.usageLimitType === "single"
+          ? `${r.usedCount} / Single`
+          : `${r.usedCount} / ${r.perUserLimit ?? r.usageLimit ?? "∞"}`,
     },
     {
-      title: "Usage",
-      key: "usage",
-      render: (_, r) => `${r.usedCount} / ${r.usageLimit ?? "∞"}`,
+      title: "Notify",
+      key: "notify",
+      render: (_, r) =>
+        r.notifyThrow.length > 0 ? (
+          <Space wrap size={4}>
+            {r.notifyThrow.map((ch) => (
+              <Tag key={ch} color="blue">
+                {ch.toUpperCase()}
+              </Tag>
+            ))}
+          </Space>
+        ) : (
+          "—"
+        ),
+    },
+    {
+      title: "Valid Date",
+      key: "validDate",
+      render: (_, r) => {
+        if (!r.validFrom || !r.validTo) return "—";
+        const fromBs = convertAdToBs(r.validFrom);
+        const toBs = convertAdToBs(r.validTo);
+        return `${formatDateOnly(r.validFrom)} (${fromBs}) - ${formatDateOnly(r.validTo)} (${toBs})`;
+      },
     },
     {
       title: "Status",
@@ -218,28 +277,26 @@ export function PromotionsListView() {
       key: "status",
       render: (s: string) => <StatusTag status={s} />,
     },
-    ...(activeTab === "all" && canUpdate
-      ? [
-          {
-            title: "Active",
-            key: "switch",
-            render: (_: unknown, r: PromotionCodeDto) => (
-              <Switch
-                size="small"
-                checked={r.status === "ACTIVE"}
-                disabled={r.status === "EXPIRED"}
-                onChange={(checked) => setToggleTarget({ promo: r, active: checked })}
-              />
-            ),
-          },
-        ]
-      : []),
+    {
+      title: "Active Status",
+      key: "activeStatus",
+      render: (_, r) => (
+        <Tooltip title={r.status === "EXPIRED" ? "Cannot activate expired promotions" : undefined}>
+          <Switch
+            size="small"
+            checked={r.status === "ACTIVE"}
+            disabled={!canUpdate || activeTab !== "all" || r.status === "EXPIRED"}
+            onChange={(checked) => setToggleTarget({ promo: r, active: checked })}
+          />
+        </Tooltip>
+      ),
+    },
     {
       title: "Action",
       key: "action",
-      width: 240,
+      width: 220,
       render: (_, r) => (
-        <Space>
+        <Space size={4}>
           <Button
             type="text"
             size="small"
@@ -265,13 +322,14 @@ export function PromotionsListView() {
                 disabled={r.status !== "ACTIVE"}
                 onClick={() => {
                   alertForm.setFieldsValue({
-                    channels: ["notification", "sms"],
+                    channels:
+                      r.notifyThrow.length > 0 ? r.notifyThrow : ["notification", "sms"],
                     audience: "ALL_USERS",
                   });
                   setAlertTarget(r);
                 }}
               >
-                Send
+                Alert
               </Button>
             </>
           )}
@@ -280,16 +338,99 @@ export function PromotionsListView() {
     },
   ];
 
+  const appliedColumns: ColumnsType<NormalizedPromotion> = [
+    {
+      title: "S.N.",
+      key: "sn",
+      width: 60,
+      render: (_, __, idx) => idx + 1,
+    },
+    {
+      title: "Promotion Name",
+      dataIndex: "title",
+      key: "title",
+      render: (t: string) => <span style={{ fontWeight: 600 }}>{t}</span>,
+    },
+    {
+      title: "Promo Code",
+      dataIndex: "code",
+      key: "code",
+      render: (code: string) => (
+        <Space>
+          <code
+            onClick={() => copyCode(code)}
+            style={{
+              backgroundColor: "#f5f5f5",
+              padding: "3px 8px",
+              borderRadius: 4,
+              border: "1px solid #e4e4e4",
+              fontWeight: 600,
+              cursor: "pointer",
+            }}
+          >
+            {code}
+          </code>
+        </Space>
+      ),
+    },
+    {
+      title: "Applied By",
+      key: "appliedBy",
+      render: (_, r) =>
+        r.appliedBy
+          ? r.appliedUserContact
+            ? `${r.appliedBy} (${r.appliedUserContact})`
+            : r.appliedBy
+          : "—",
+    },
+    {
+      title: "Discount Value",
+      key: "discountValue",
+      render: (_, r) =>
+        r.discountAmount !== undefined
+          ? `NPR ${r.discountAmount.toLocaleString()}`
+          : r.discountType === "PERCENTAGE"
+          ? `${Number(r.discountValue ?? 0)}%`
+          : `NPR ${Number(r.discountValue ?? 0).toLocaleString()}`,
+    },
+    {
+      title: "Applied Date",
+      key: "usedAt",
+      render: (_, r) => (r.usedAt ? formatDateTime(r.usedAt) : formatDateOnly(r.validFrom)),
+    },
+    {
+      title: "Status",
+      dataIndex: "status",
+      key: "status",
+      render: (s: string) => <StatusTag status={s} />,
+    },
+    {
+      title: "Action",
+      key: "action",
+      width: 110,
+      render: (_, r) => (
+        <Button
+          type="text"
+          size="small"
+          icon={<EyeOutlined />}
+          onClick={() => router.push(`/promotion/view/${r.promotionId}`)}
+        >
+          View
+        </Button>
+      ),
+    },
+  ];
+
   const tabItems = [
     ...(adminMode || canCreate ? [{ key: "all", label: "All Promotions" }] : []),
-    { key: "applicable", label: "Applicable Promo Codes" },
+    ...(ownerMode ? [{ key: "applicable", label: "Applicable Promo Codes" }] : []),
     { key: "applied", label: "Applied Promo Codes" },
   ];
 
   return (
     <div>
       <PageHeader
-        title="Promotions & Discount Codes"
+        title="Promotions"
         subtitle="Create promo campaigns, preview discounts, and broadcast alerts to shippers or carriers"
         breadcrumbs={[{ title: "Dashboard", href: "/" }, { title: "Promotions" }]}
         extra={
@@ -299,7 +440,7 @@ export function PromotionsListView() {
               icon={<PlusOutlined />}
               onClick={() => router.push("/promotion/create")}
             >
-              Create Promotion
+              + Create Promotion
             </Button>
           )
         }
@@ -307,20 +448,63 @@ export function PromotionsListView() {
 
       <Tabs
         activeKey={activeTab}
-        onChange={setActiveTab}
+        onChange={(k) => {
+          setLoading(true);
+          setActiveTab(k);
+        }}
         items={tabItems}
       />
 
-      <DataTable<PromotionCodeDto>
-        rowKey="promotionId"
-        columns={columns}
+      <DataTable<NormalizedPromotion>
+        rowKey={(r) => `${activeTab}-${r.promotionId}-${r.code}-${r.usedAt ?? ""}`}
+        columns={activeTab === "applied" ? appliedColumns : columns}
         dataSource={filtered}
         loading={loading}
+        scrollX={1380}
         searchValue={search}
-        searchPlaceholder="Search promo code or title..."
+        searchPlaceholder="Search promo code or promotion name..."
         onSearchChange={setSearch}
-        onRefresh={() => void fetchPromos()}
+        activeFilterCount={statusFilter ? 1 : 0}
+        onOpenFilter={() => {
+          setDraftStatus(statusFilter);
+          setFilterOpen(true);
+        }}
+        onRefresh={() => {
+          setLoading(true);
+          void fetchPromos();
+        }}
       />
+
+      <FilterDrawer
+        open={filterOpen}
+        title="Filter Promotions"
+        onClose={() => setFilterOpen(false)}
+        onApply={() => {
+          setStatusFilter(draftStatus);
+          setFilterOpen(false);
+        }}
+        onReset={() => {
+          setDraftStatus(undefined);
+          setStatusFilter(undefined);
+          setFilterOpen(false);
+        }}
+      >
+        <Form layout="vertical">
+          <Form.Item label="Status">
+            <Select
+              allowClear
+              value={draftStatus}
+              onChange={setDraftStatus}
+              placeholder="All statuses"
+              options={[
+                { label: "Active", value: "ACTIVE" },
+                { label: "Inactive", value: "INACTIVE" },
+                { label: "Expired", value: "EXPIRED" },
+              ]}
+            />
+          </Form.Item>
+        </Form>
+      </FilterDrawer>
 
       <ConfirmModal
         open={Boolean(toggleTarget)}
@@ -336,7 +520,7 @@ export function PromotionsListView() {
 
       <Modal
         open={Boolean(alertTarget)}
-        title={`Send Promo Code to Users — ${alertTarget?.code ?? ""}`}
+        title={`Send Promo Code Alert — ${alertTarget?.code ?? ""}`}
         onCancel={() => setAlertTarget(null)}
         onOk={() => alertForm.submit()}
         confirmLoading={saving}
@@ -396,31 +580,20 @@ export function PromotionsListView() {
             />
           </Form.Item>
           <Form.Item name="customMessage" label="Optional Custom Note">
-            <InputTextAreaCompat />
+            <textarea
+              rows={3}
+              placeholder="Use promo code at checkout to claim your freight discount..."
+              style={{
+                width: "100%",
+                padding: 8,
+                borderRadius: 6,
+                border: "1px solid #d9d9d9",
+              }}
+            />
           </Form.Item>
         </Form>
       </Modal>
     </div>
-  );
-}
-
-function InputTextAreaCompat(props: {
-  value?: string;
-  onChange?: (e: React.ChangeEvent<HTMLTextAreaElement>) => void;
-}) {
-  return (
-    <textarea
-      rows={3}
-      value={props.value ?? ""}
-      onChange={props.onChange}
-      placeholder="Use promo code at checkout to claim your freight discount..."
-      style={{
-        width: "100%",
-        padding: 8,
-        borderRadius: 6,
-        border: "1px solid #d9d9d9",
-      }}
-    />
   );
 }
 

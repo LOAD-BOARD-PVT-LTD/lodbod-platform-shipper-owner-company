@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { hasPermission, isPlatformAdmin } from "@/core/auth/rbac";
 import type { RoleDto } from "@/core/contracts/domain";
 import { useAppStore } from "@/core/store/useAppStore";
+import { appMessage as message, appNotification as notification } from "@/core/theme/feedback";
 import ConfirmModal from "@/features/shared/components/ConfirmModal";
 import PageHeader from "@/features/shared/components/PageHeader";
 import { bffProxy } from "@/features/shared/utils/bffClient";
@@ -15,7 +16,6 @@ import {
   parsePermissionStrings,
   type PermissionMatrixItem,
 } from "./utils";
-import { appMessage as message, appNotification as notification } from "@/core/theme/feedback";
 
 const STAFF_ALLOWED = new Set([
   "user",
@@ -45,12 +45,15 @@ export function RolePermissionsView({ roleId }: { roleId: string }) {
   const userProfile = useAppStore((s) => s.userProfile);
   const [role, setRole] = useState<RoleDto | null>(null);
   const [allPerms, setAllPerms] = useState<PermissionMatrixItem[]>([]);
+  const [rolePermIdsByKey, setRolePermIdsByKey] = useState<Record<string, number>>({});
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
+  const canViewMatrix = hasPermission(userProfile, ["role:update", "role:list_all", "role:detail"]);
+  const [loading, setLoading] = useState(canViewMatrix);
   const [saving, setSaving] = useState(false);
-  const [pendingDeletionPerm, setPendingDeletionPerm] = useState<PermissionMatrixItem | null>(null);
+  const [pendingDeletionPerm, setPendingDeletionPerm] = useState<PermissionMatrixItem | null>(
+    null
+  );
 
-  const canViewMatrix = hasPermission(userProfile, ["role:update", "role:list_all"]);
   const canUpdate = hasPermission(userProfile, "role:update");
   const isOwnRole = userProfile?.user?.roles?.some((r) => r.roleCode === role?.roleCode) ?? false;
 
@@ -66,7 +69,30 @@ export function RolePermissionsView({ roleId }: { roleId: string }) {
         if (!active) return;
         if (roleRes.success && roleRes.data) {
           setRole(roleRes.data);
-          setSelectedKeys(roleRes.data.permissions ?? []);
+          const rawPerms = (roleRes.data as RoleDto & { __permissions__?: unknown[] })
+            .permissions ??
+            (roleRes.data as RoleDto & { __permissions__?: unknown[] }).__permissions__ ??
+            [];
+          const idMap: Record<string, number> = {};
+          const keys = rawPerms
+            .map((p) => {
+              if (typeof p === "string") return p;
+              if (p && typeof p === "object") {
+                const obj = p as { permissionId?: number; id?: number; resource?: string; action?: string };
+                if (obj.resource && obj.action) {
+                  const key = `${obj.resource}:${obj.action}`;
+                  const pid = obj.permissionId ?? obj.id;
+                  if (typeof pid === "number") {
+                    idMap[key] = pid;
+                  }
+                  return key;
+                }
+              }
+              return "";
+            })
+            .filter(Boolean);
+          setRolePermIdsByKey(idMap);
+          setSelectedKeys(keys);
         }
         if (permsRes.success && permsRes.data) {
           setAllPerms(parsePermissionStrings(permsRes.data));
@@ -88,8 +114,8 @@ export function RolePermissionsView({ roleId }: { roleId: string }) {
     return Object.keys(grouped)
       .filter((res) => (isStaffRole ? STAFF_ALLOWED.has(res) : !ADMIN_NOT_ALLOWED.has(res)))
       .sort((a, b) => {
-        const labelA = a === "re_bid" ? "FIX_RATE" : a.replace(/_/g, " ").toUpperCase();
-        const labelB = b === "re_bid" ? "FIX_RATE" : b.replace(/_/g, " ").toUpperCase();
+        const labelA = a === "re_bid" ? "FIX_RATE" : a.toUpperCase();
+        const labelB = b === "re_bid" ? "FIX_RATE" : b.toUpperCase();
         return labelA.localeCompare(labelB);
       });
   }, [grouped, isStaffRole]);
@@ -158,7 +184,10 @@ export function RolePermissionsView({ roleId }: { roleId: string }) {
       } else if (["detail", "update", "create", "delete"].includes(perm.action)) {
         const listPerm = resourcePerms.find((p) => p.action === "list_all");
         if (listPerm) next.add(listPerm.key);
-        if (perm.action === "update" || (perm.action === "delete" && perm.resource === "bid_request")) {
+        if (
+          perm.action === "update" ||
+          (perm.action === "delete" && perm.resource === "bid_request")
+        ) {
           const detailPerm = resourcePerms.find((p) => p.action === "detail");
           if (detailPerm) next.add(detailPerm.key);
         }
@@ -181,11 +210,25 @@ export function RolePermissionsView({ roleId }: { roleId: string }) {
     }
     setSaving(true);
     try {
+      const permIdByKey = new Map<string, number>(
+        Object.entries(rolePermIdsByKey).map(([k, v]) => [k, v])
+      );
+      for (const p of allPerms) {
+        if (typeof p.permissionId === "number") {
+          permIdByKey.set(p.key, p.permissionId);
+        }
+      }
+      const mappedIds = selectedKeys
+        .map((k) => permIdByKey.get(k))
+        .filter((id): id is number => typeof id === "number");
+      const permissionsPayload =
+        permIdByKey.size > 0 && mappedIds.length > 0 ? mappedIds : selectedKeys;
+
       const res = await bffProxy("roles/assign-permissions", {
         method: "PUT",
         body: {
           roleId: Number(roleId),
-          permissions: selectedKeys,
+          permissions: permissionsPayload,
         },
       });
       if (res.success) {
@@ -242,15 +285,14 @@ export function RolePermissionsView({ roleId }: { roleId: string }) {
             const perms = (grouped[resource] ?? []).filter(
               (p) => resource !== "order" || p.action === "list_all"
             );
+            const heading = resource === "re_bid" ? "FIX_RATE" : resource.toUpperCase();
             return (
               <Col xs={24} sm={12} md={8} lg={6} key={resource}>
                 <Card
                   size="small"
                   title={
                     <Typography.Text strong style={{ fontSize: 13 }}>
-                      {resource === "re_bid"
-                        ? "FIX_RATE"
-                        : resource.replace(/_/g, " ").toUpperCase()}
+                      {heading}
                     </Typography.Text>
                   }
                   style={{ height: "100%", borderRadius: 10 }}

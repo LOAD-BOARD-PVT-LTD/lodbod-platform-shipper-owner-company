@@ -28,9 +28,9 @@ export function ForgotPasswordView() {
       });
 
       if (!res.success) {
-        setErrorMsg(
-          res.error?.message || "Username not registered. Please verify."
-        );
+        const msg = res.error?.message || "Username not registered. Please verify.";
+        setErrorMsg(msg);
+        message.error(msg);
         return;
       }
 
@@ -82,6 +82,7 @@ export function ForgotPasswordView() {
       <Form
         form={form}
         layout="vertical"
+        onValuesChange={() => setErrorMsg(null)}
         onFinish={(vals) => void handleSendCode(vals)}
         requiredMark={false}
       >

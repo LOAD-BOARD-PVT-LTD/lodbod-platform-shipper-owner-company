@@ -235,15 +235,17 @@ async function handleProxy(
 
   if (ctx) {
     if (cleanPath === "roles" || cleanPath.startsWith("roles/")) {
-      if (
-        !hasPermission(ctx.session.profile, [
-          "role:list_all",
-          "role:create",
-          "role:update",
-          "role:delete",
-          "role:detail",
-        ])
-      ) {
+      const requiredRolePerms =
+        method === "GET"
+          ? ["role:list_all", "role:detail", "role:update"]
+          : method === "POST"
+          ? ["role:create"]
+          : method === "PUT" || method === "PATCH"
+          ? ["role:update", "role:assign_permission"]
+          : method === "DELETE"
+          ? ["role:delete"]
+          : [];
+      if (!hasPermission(ctx.session.profile, requiredRolePerms)) {
         return NextResponse.json(
           errEnvelope("FORBIDDEN", "Insufficient permissions to access role management."),
           { status: 403 }
@@ -254,17 +256,33 @@ async function handleProxy(
       cleanPath.startsWith("users/new-user/") ||
       cleanPath.startsWith("users/platform-admin")
     ) {
+      const requiredUserPerms =
+        method === "GET"
+          ? ["user:list_all", "user:detail"]
+          : method === "POST"
+          ? ["user:create"]
+          : method === "PUT" || method === "PATCH"
+          ? ["user:update"]
+          : method === "DELETE"
+          ? ["user:delete"]
+          : [];
+      if (!hasPermission(ctx.session.profile, requiredUserPerms)) {
+        return NextResponse.json(
+          errEnvelope("FORBIDDEN", "Insufficient permissions to access user management."),
+          { status: 403 }
+        );
+      }
+    } else if (cleanPath === "audit/report" || cleanPath.startsWith("audit/report/")) {
       if (
+        method !== "GET" ||
         !hasPermission(ctx.session.profile, [
-          "user:list_all",
-          "user:create",
-          "user:update",
-          "user:detail",
-          "user:delete",
+          "audit_report:list_all",
+          "audit_report:detail",
+          "report:list_all",
         ])
       ) {
         return NextResponse.json(
-          errEnvelope("FORBIDDEN", "Insufficient permissions to access user management."),
+          errEnvelope("FORBIDDEN", "Insufficient permissions to access audit reports."),
           { status: 403 }
         );
       }
@@ -368,7 +386,7 @@ async function handleProxy(
             : { name: val.name, size: val.size, type: val.type };
       });
       body = formObj;
-    } else if (contentType.includes("application/json")) {
+    } else if (contentType.toLowerCase().includes("application/json")) {
       body = await req.json().catch(() => undefined);
     }
   }

@@ -24,7 +24,11 @@ export function RecentOrdersTable({
       render: (val: string, r) => (
         <Link
           href={`/order/detail/${r.orderId}`}
-          style={{ fontWeight: 600, color: color.PRIMARY }}
+          style={{
+            fontWeight: 600,
+            color: color.PRIMARY,
+            fontVariantNumeric: "tabular-nums",
+          }}
         >
           {val}
         </Link>
@@ -52,7 +56,7 @@ export function RecentOrdersTable({
       key: "weight",
       render: (_, r) => (
         <div>
-          <div>
+          <div style={{ fontVariantNumeric: "tabular-nums" }}>
             <strong>{r.totalWeight}</strong> {r.unitName}
           </div>
           <div style={{ marginTop: 2 }}>
@@ -69,14 +73,30 @@ export function RecentOrdersTable({
       title: "Est. Price",
       dataIndex: "estimatedPrice",
       key: "estimatedPrice",
-      render: (val?: number) =>
-        typeof val === "number" ? `NPR ${val.toLocaleString()}` : "—",
+      render: (val?: number) => (
+        <span style={{ fontVariantNumeric: "tabular-nums", fontWeight: 500 }}>
+          {typeof val === "number" ? `NPR ${val.toLocaleString()}` : "—"}
+        </span>
+      ),
     },
     {
       title: "Status",
       dataIndex: "status",
       key: "status",
       render: (s: string) => <StatusTag status={s} />,
+    },
+    {
+      title: "Action",
+      key: "action",
+      width: 90,
+      render: (_, r) => (
+        <Link
+          href={`/order/detail/${r.orderId}`}
+          style={{ fontWeight: 600, color: color.PRIMARY, fontSize: 13 }}
+        >
+          View
+        </Link>
+      ),
     },
   ];
 

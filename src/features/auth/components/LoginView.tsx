@@ -439,12 +439,12 @@ export function LoginView({ isMockDriver = false }: LoginViewProps) {
         <Space direction="vertical" style={{ width: "100%" }} size={8}>
           <Link href="/register?userType=shipper" style={{ display: "block" }}>
             <Button block size="large" style={{ borderColor: color.PRIMARY, color: color.PRIMARY, fontWeight: 600 }}>
-              Register as Shipper
+              Sign up as Shipper
             </Button>
           </Link>
           <Link href="/register?userType=vehicle-owner" style={{ display: "block" }}>
             <Button block size="large" style={{ fontWeight: 600 }}>
-              Register as Vehicle Owner
+              Sign up as Vehicle Owner
             </Button>
           </Link>
         </Space>

@@ -17,8 +17,15 @@ import { CheckCircleFilled } from "@ant-design/icons";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { color } from "@/core/theme/tokens";
+import { appMessage as message } from "@/core/theme/feedback";
 import { bffProxy } from "@/features/shared/utils/bffClient";
-import { validateMobileValue } from "../utils/validation";
+import {
+  validateEmailValue,
+  validateFirstNameValue,
+  validateLastNameValue,
+  validateMiddleNameValue,
+  validateMobileValue,
+} from "../utils/validation";
 import AuthSplitLayout from "./AuthSplitLayout";
 
 type RegistrationRole = "shipper" | "vehicle-owner";
@@ -64,7 +71,18 @@ export function RegisterView() {
     const typed = nextRole === "vehicle-owner" ? "vehicle-owner" : "shipper";
     setLocalRole(typed);
     setErrorMsg(null);
+    if (typed === "vehicle-owner" && category === "COMPANY") {
+      form.setFieldValue("email", undefined);
+    }
     router.replace(`/register?userType=${typed}`);
+  };
+
+  const handleCategoryChange = (val: CategoryType) => {
+    setCategory(val);
+    setErrorMsg(null);
+    if (role === "vehicle-owner" && val === "COMPANY") {
+      form.setFieldValue("email", undefined);
+    }
   };
 
   const handleSubmit = async (values: RegisterFormValues) => {
@@ -74,26 +92,53 @@ export function RegisterView() {
     const endpoint =
       role === "shipper" ? "auth/shipper-signup" : "auth/vehicle-owner-signup";
 
-    const payload = {
-      firstName: values.firstName.trim(),
-      middleName: values.middleName?.trim() || undefined,
-      lastName: values.lastName.trim(),
-      email: values.email?.trim() || undefined,
-      contactNumber: values.contactNumber.trim(),
-      shipperType: "GUEST",
-      shipperCategory: category,
-      vehicleOwnerCategory: category,
-      ...(category === "COMPANY"
+    const cleanEmail =
+      role === "vehicle-owner" && category === "COMPANY"
+        ? undefined
+        : values.email?.trim() || undefined;
+
+    const cleanContact = values.contactNumber.trim().replace(/[\s-]/g, "");
+
+    const payload =
+      role === "shipper"
         ? {
-            company: {
-              companyName: values.companyName?.trim(),
-              companyContactNumber: values.contactNumber.trim(),
-              email: values.email?.trim(),
-              designation: values.designation?.trim(),
-            },
+            firstName: values.firstName.trim(),
+            middleName: values.middleName?.trim() || undefined,
+            lastName: values.lastName.trim(),
+            email: cleanEmail,
+            contactNumber: cleanContact,
+            shipperType: "GUEST",
+            shipperCategory: category,
+            ...(category === "COMPANY"
+              ? {
+                  designation: values.designation?.trim() || undefined,
+                  company: {
+                    companyName: values.companyName?.trim(),
+                    companyContactNumber: cleanContact,
+                    email: cleanEmail,
+                    designation: values.designation?.trim() || undefined,
+                  },
+                }
+              : {}),
           }
-        : {}),
-    };
+        : {
+            firstName: values.firstName.trim(),
+            middleName: values.middleName?.trim() || undefined,
+            lastName: values.lastName.trim(),
+            ...(cleanEmail ? { email: cleanEmail } : {}),
+            contactNumber: cleanContact,
+            vehicleOwnerCategory: category,
+            ...(category === "COMPANY"
+              ? {
+                  designation: values.designation?.trim() || undefined,
+                  company: {
+                    companyName: values.companyName?.trim(),
+                    companyContactNumber: cleanContact,
+                    designation: values.designation?.trim() || undefined,
+                  },
+                }
+              : {}),
+          };
 
     try {
       const res = await bffProxy<{ registered?: boolean; username?: string }>(
@@ -105,17 +150,43 @@ export function RegisterView() {
       );
 
       if (!res.success) {
-        setErrorMsg(
-          res.error?.message || "Registration failed. Please check your details."
-        );
+        const fieldErrors = res.error?.fieldErrors;
+        if (fieldErrors && typeof fieldErrors === "object") {
+          const validFields = new Set<keyof RegisterFormValues>([
+            "category",
+            "companyName",
+            "firstName",
+            "middleName",
+            "lastName",
+            "email",
+            "contactNumber",
+            "designation",
+          ]);
+          const entries = Object.entries(fieldErrors)
+            .filter(
+              ([name, msg]) =>
+                Boolean(msg) && validFields.has(name as keyof RegisterFormValues)
+            )
+            .map(([name, msg]) => ({
+              name: name as keyof RegisterFormValues,
+              errors: [String(msg)],
+            }));
+          if (entries.length > 0) {
+            form.setFields(entries);
+          }
+        }
+        const errText =
+          res.error?.message || "Registration failed. Please check your details.";
+        setErrorMsg(errText);
+        message.error(errText);
         return;
       }
 
       const targetUsername =
         res.data?.username ||
         (role === "shipper"
-          ? values.email?.trim() || values.contactNumber.trim()
-          : values.contactNumber.trim());
+          ? cleanEmail || cleanContact
+          : cleanContact);
 
       setSuccessModal({
         open: true,
@@ -144,7 +215,7 @@ export function RegisterView() {
 
   return (
     <>
-      <AuthSplitLayout maxWidth={500}>
+      <AuthSplitLayout maxWidth={520}>
         <div style={{ marginBottom: 16 }}>
           <Typography.Title
             level={2}
@@ -182,17 +253,17 @@ export function RegisterView() {
           form={form}
           layout="vertical"
           initialValues={{ category: "INDIVIDUAL" }}
+          onValuesChange={() => setErrorMsg(null)}
           onFinish={(vals) => void handleSubmit(vals)}
-          requiredMark={false}
         >
           <Form.Item
             name="category"
-            label={<span style={{ fontWeight: 600 }}>Account Type</span>}
-            rules={[{ required: true, message: "Please select an account type" }]}
+            label={<span style={{ fontWeight: 600 }}>Category</span>}
+            rules={[{ required: true, message: "Please select a category" }]}
           >
             <Select
               size="large"
-              onChange={(val: CategoryType) => setCategory(val)}
+              onChange={handleCategoryChange}
               options={[
                 { value: "INDIVIDUAL", label: "Individual" },
                 { value: "COMPANY", label: "Company" },
@@ -204,7 +275,13 @@ export function RegisterView() {
             <Form.Item
               name="companyName"
               label={<span style={{ fontWeight: 600 }}>Company Name</span>}
-              rules={[{ required: true, message: "Please input your company name!" }]}
+              rules={[
+                { required: true, message: "Please input your company name!" },
+                {
+                  pattern: /^[A-Za-z0-9\u0900-\u097F\s!@#$%^&*(),.?":{}|<>~`'/-]+$/,
+                  message: "Please enter a valid company name",
+                },
+              ]}
             >
               <Input size="large" placeholder="Enter company name" />
             </Form.Item>
@@ -215,7 +292,15 @@ export function RegisterView() {
               <Form.Item
                 name="firstName"
                 label={<span style={{ fontWeight: 600 }}>First Name</span>}
-                rules={[{ required: true, message: "Required" }]}
+                rules={[
+                  { required: true, message: "" },
+                  {
+                    validator: async (_, val: string) => {
+                      const err = validateFirstNameValue(val);
+                      if (err) throw new Error(err);
+                    },
+                  },
+                ]}
               >
                 <Input size="large" placeholder="First name" />
               </Form.Item>
@@ -224,6 +309,14 @@ export function RegisterView() {
               <Form.Item
                 name="middleName"
                 label={<span style={{ fontWeight: 600 }}>Middle Name</span>}
+                rules={[
+                  {
+                    validator: async (_, val: string) => {
+                      const err = validateMiddleNameValue(val);
+                      if (err) throw new Error(err);
+                    },
+                  },
+                ]}
               >
                 <Input size="large" placeholder="Optional" />
               </Form.Item>
@@ -232,7 +325,15 @@ export function RegisterView() {
               <Form.Item
                 name="lastName"
                 label={<span style={{ fontWeight: 600 }}>Last Name</span>}
-                rules={[{ required: true, message: "Required" }]}
+                rules={[
+                  { required: true, message: "" },
+                  {
+                    validator: async (_, val: string) => {
+                      const err = validateLastNameValue(val);
+                      if (err) throw new Error(err);
+                    },
+                  },
+                ]}
               >
                 <Input size="large" placeholder="Last name" />
               </Form.Item>
@@ -248,17 +349,21 @@ export function RegisterView() {
                 </span>
               }
               rules={[
+                { required: role === "shipper", message: "" },
                 {
-                  required: role === "shipper",
-                  message: "Please input your email!",
-                },
-                {
-                  type: "email",
-                  message: "Enter a valid email address",
+                  validator: async (_, val: string) => {
+                    const err = validateEmailValue(val, role === "shipper");
+                    if (err) throw new Error(err);
+                  },
                 },
               ]}
             >
-              <Input size="large" placeholder="name@company.com" />
+              <Input
+                size="large"
+                placeholder={
+                  role === "shipper" ? "name@company.com" : "Optional (name@example.com)"
+                }
+              />
             </Form.Item>
           )}
 
@@ -272,6 +377,7 @@ export function RegisterView() {
               </span>
             }
             rules={[
+              { required: true, message: "" },
               {
                 validator: async (_, val: string) => {
                   const err = validateMobileValue(val);
@@ -280,13 +386,19 @@ export function RegisterView() {
               },
             ]}
           >
-            <Input size="large" placeholder="98XXXXXXXX" />
+            <Input size="large" placeholder="98XXXXXXXX" maxLength={14} />
           </Form.Item>
 
           {category === "COMPANY" && (
             <Form.Item
               name="designation"
               label={<span style={{ fontWeight: 600 }}>Designation</span>}
+              rules={[
+                {
+                  pattern: /^[A-Za-z\s]*$/,
+                  message: "Designation can only contain letters and spaces",
+                },
+              ]}
             >
               <Input size="large" placeholder="e.g., Logistics Manager" />
             </Form.Item>

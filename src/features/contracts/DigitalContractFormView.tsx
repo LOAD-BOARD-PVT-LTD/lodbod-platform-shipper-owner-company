@@ -15,11 +15,11 @@ import {
 } from "antd";
 import { useRouter } from "next/navigation";
 import type { DigitalContractDto } from "@/core/contracts/domain";
-import PageHeader from "@/features/shared/components/PageHeader";
-import { unwrapList } from "@/features/users-roles/utils";
-import { bffProxy } from "@/features/shared/utils/bffClient";
-import RichTextEditor from "./RichTextEditor";
 import { appMessage as message } from "@/core/theme/feedback";
+import PageHeader from "@/features/shared/components/PageHeader";
+import { bffProxy } from "@/features/shared/utils/bffClient";
+import { unwrapList } from "@/features/users-roles/utils";
+import RichTextEditor from "./RichTextEditor";
 
 const DIGITAL_CONTRACT_TAGS = [
   "shipper_name",
@@ -51,16 +51,18 @@ export function DigitalContractFormView() {
           const list = unwrapList<DigitalContractDto>(res.data, ["items", "data"]);
           const first =
             list[0] ??
-            (!Array.isArray(res.data) && typeof res.data === "object" && "digitalContractId" in res.data
+            (!Array.isArray(res.data) &&
+            typeof res.data === "object" &&
+            "template" in res.data
               ? (res.data as DigitalContractDto)
               : null);
           if (first) {
             setExistingId(first.digitalContractId);
-            setTemplate(first.template);
+            setTemplate(first.template ?? "");
             form.setFieldsValue({
-              title: first.title,
-              version: first.version,
-              isActive: first.isActive,
+              title: first.title ?? "LODBOD Standard Freight Carriage & Liability Agreement",
+              version: first.version ?? "2.5",
+              isActive: first.isActive ?? true,
             });
           }
         }
@@ -73,9 +75,9 @@ export function DigitalContractFormView() {
     };
   }, [form]);
 
-  const handleSave = async (values: { title: string; version: string; isActive: boolean }) => {
+  const handleSave = async (values: { title?: string; version?: string; isActive?: boolean }) => {
     if (!template || template.replace(/<[^>]*>/g, "").trim().length === 0) {
-      message.error("Digital contract template content is required.");
+      message.error("Please input digital contract");
       return;
     }
     setSaving(true);
@@ -84,17 +86,17 @@ export function DigitalContractFormView() {
         method: "POST",
         body: {
           ...(existingId ? { digitalContractId: existingId } : {}),
-          title: values.title,
-          version: values.version,
-          isActive: values.isActive,
+          title: values.title ?? "LODBOD Standard Freight Carriage & Liability Agreement",
+          version: values.version ?? "2.5",
+          isActive: values.isActive ?? true,
           template,
         },
       });
       if (res.success) {
-        message.success("Digital contract saved successfully.");
+        message.success("Digital Contract Updated");
         router.push("/digital-contract");
       } else {
-        message.error(res.error?.message ?? "Failed to update digital contract.");
+        message.error(res.error?.message ?? "Unable to update digital contract, Please try again!");
       }
     } finally {
       setSaving(false);
@@ -113,67 +115,69 @@ export function DigitalContractFormView() {
         ]}
       />
 
-      <Spin spinning={loading}><Card style={{ borderRadius: 10 }}>
-        <Form
-          form={form}
-          layout="vertical"
-          onFinish={handleSave}
-          initialValues={{
-            title: "LODBOD Standard Freight Carriage & Liability Agreement",
-            version: "2.5",
-            isActive: true,
-          }}
-        >
-          <Row gutter={16}>
-            <Col xs={24} md={14}>
-              <Form.Item
-                name="title"
-                label="Contract Title"
-                rules={[{ required: true, message: "Title is required" }]}
-              >
-                <Input placeholder="Agreement title" />
-              </Form.Item>
-            </Col>
-            <Col xs={12} md={5}>
-              <Form.Item
-                name="version"
-                label="Version"
-                rules={[{ required: true, message: "Version is required" }]}
-              >
-                <Input placeholder="2.5" />
-              </Form.Item>
-            </Col>
-            <Col xs={12} md={5}>
-              <Form.Item name="isActive" label="Active" valuePropName="checked">
-                <Switch />
-              </Form.Item>
-            </Col>
-          </Row>
+      <Spin spinning={loading}>
+        <Card style={{ borderRadius: 10 }}>
+          <Form
+            form={form}
+            layout="vertical"
+            onFinish={handleSave}
+            initialValues={{
+              title: "LODBOD Standard Freight Carriage & Liability Agreement",
+              version: "2.5",
+              isActive: true,
+            }}
+          >
+            <Row gutter={16}>
+              <Col xs={24} md={14}>
+                <Form.Item
+                  name="title"
+                  label="Contract Title"
+                  rules={[{ required: true, message: "Title is required" }]}
+                >
+                  <Input placeholder="Agreement title" />
+                </Form.Item>
+              </Col>
+              <Col xs={12} md={5}>
+                <Form.Item
+                  name="version"
+                  label="Version"
+                  rules={[{ required: true, message: "Version is required" }]}
+                >
+                  <Input placeholder="2.5" />
+                </Form.Item>
+              </Col>
+              <Col xs={12} md={5}>
+                <Form.Item name="isActive" label="Active" valuePropName="checked">
+                  <Switch />
+                </Form.Item>
+              </Col>
+            </Row>
 
-          <Form.Item label="Contract Content" required>
-            <RichTextEditor
-              value={template}
-              onChange={setTemplate}
-              tags={DIGITAL_CONTRACT_TAGS}
-              height={360}
-            />
-          </Form.Item>
+            <Form.Item label="Customize Digital Contract" required>
+              <RichTextEditor
+                value={template}
+                onChange={setTemplate}
+                tags={DIGITAL_CONTRACT_TAGS}
+                height={360}
+              />
+            </Form.Item>
 
-          <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 16 }}>
-            <Space>
-              <Button onClick={() => router.push("/digital-contract")}>Cancel</Button>
-              <Button
-                type="primary"
-                htmlType="submit"
-                icon={<SaveOutlined />}
-                loading={saving}
-              >
-                Save Digital Contract
-              </Button>
-            </Space>
-          </div>
-        </Form>
-      </Card></Spin>
+            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 16 }}>
+              <Space>
+                <Button onClick={() => router.push("/digital-contract")}>Cancel</Button>
+                <Button
+                  type="primary"
+                  htmlType="submit"
+                  icon={<SaveOutlined />}
+                  loading={saving}
+                >
+                  Save
+                </Button>
+              </Space>
+            </div>
+          </Form>
+        </Card>
+      </Spin>
     </div>
   );
 }

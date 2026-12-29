@@ -50,7 +50,7 @@ export async function loadTripsWithLabelsServer(options?: {
   if (!ctx) return { trips: [], total: 0 };
 
   const adapter = getRestAdapter();
-  const path = options?.completedOnly ? "trip/completed-trip" : "trip";
+  const path = options?.completedOnly ? "trip/completed-trip" : "trip/v2";
   const res = await adapter.request<undefined, unknown>("GET", path, {
     query: {
       page: 1,

@@ -2,19 +2,22 @@
 
 import React from "react";
 import { Col, Row, Typography } from "antd";
-import { Doughnut, Line } from "react-chartjs-2";
+import Link from "next/link";
 import type { BootstrapPayload } from "@/core/contracts/auth";
 import type { DashboardSummaryDto } from "@/core/contracts/domain";
 import { color } from "@/core/theme/tokens";
 import ChartCard from "@/features/shared/components/ChartCard";
 import MapCanvas from "@/features/shared/components/MapCanvas";
+import AdminSummaryTables from "./AdminSummaryTables";
 import AnnouncementsPanel from "./AnnouncementsPanel";
-import { ensureChartsRegistered } from "./chartSetup";
+import {
+  NoOfVehiclesCard,
+  OnTimeDeliveryRateCard,
+  PlatformSummaryCard,
+} from "./DashboardAnalyticsCharts";
 import KpiCardGrid from "./KpiCardGrid";
 import OngoingTripsTable from "./OngoingTripsTable";
 import RecentOrdersTable from "./RecentOrdersTable";
-
-ensureChartsRegistered();
 
 export function PlatformAdminDashboard({
   bootstrap,
@@ -24,45 +27,6 @@ export function PlatformAdminDashboard({
   summary: DashboardSummaryDto;
 }) {
   const firstName = bootstrap.userProfile.user.firstName;
-
-  const trendData = {
-    labels: summary.chartSeries.labels,
-    datasets: [
-      {
-        label: "Orders",
-        data: summary.chartSeries.orders,
-        borderColor: color.PRIMARY,
-        backgroundColor: "rgba(234, 90, 41, 0.14)",
-        fill: true,
-        tension: 0.35,
-      },
-      {
-        label: "Trips",
-        data: summary.chartSeries.trips,
-        borderColor: color.SUCCESS,
-        backgroundColor: "rgba(26, 156, 70, 0.1)",
-        fill: true,
-        tension: 0.35,
-      },
-    ],
-  };
-
-  const doughnutData = {
-    labels: summary.vehicleStatusBreakdown.map((v) => v.label),
-    datasets: [
-      {
-        data: summary.vehicleStatusBreakdown.map((v) => v.count),
-        backgroundColor: [
-          color.SUCCESS,
-          color.INFO,
-          color.PRIMARY,
-          color.LIGHT_GRAY,
-        ],
-        borderWidth: 2,
-        borderColor: color.WHITE,
-      },
-    ],
-  };
 
   return (
     <div>
@@ -81,47 +45,30 @@ export function PlatformAdminDashboard({
       <KpiCardGrid kpis={summary.kpis} />
 
       <Row gutter={[16, 16]}>
-        <Col xs={24} lg={15}>
-          <ChartCard
-            title="Orders & Trips Trend"
-            subtitle="6-month platform dispatch volume"
-          >
-            <div style={{ height: 270 }}>
-              <Line
-                data={trendData}
-                options={{
-                  responsive: true,
-                  maintainAspectRatio: false,
-                  plugins: { legend: { position: "bottom" } },
-                }}
-              />
-            </div>
-          </ChartCard>
+        <Col xs={24} lg={10}>
+          <PlatformSummaryCard summary={summary} />
         </Col>
-        <Col xs={24} lg={9}>
-          <ChartCard
-            title="Vehicle Status"
-            subtitle="Current active fleet distribution"
-          >
-            <div style={{ height: 270, display: "flex", justifyContent: "center" }}>
-              <Doughnut
-                data={doughnutData}
-                options={{
-                  responsive: true,
-                  maintainAspectRatio: false,
-                  plugins: { legend: { position: "bottom" } },
-                }}
-              />
-            </div>
-          </ChartCard>
+        <Col xs={24} md={12} lg={7}>
+          <NoOfVehiclesCard summary={summary} />
+        </Col>
+        <Col xs={24} md={12} lg={7}>
+          <OnTimeDeliveryRateCard summary={summary} />
         </Col>
       </Row>
 
       <Row gutter={[16, 16]} style={{ marginTop: 20 }}>
         <Col xs={24} lg={16}>
           <ChartCard
-            title="Live Fleet Locations"
+            title="Vehicle Location"
             subtitle={`${summary.vehicleLocations.length} vehicles reporting GPS telemetry`}
+            extra={
+              <Link
+                href="/live-tracking"
+                style={{ color: color.PRIMARY, fontWeight: 600, fontSize: 13 }}
+              >
+                Open Live Tracking
+              </Link>
+            }
           >
             <MapCanvas
               vehicles={summary.vehicleLocations}
@@ -135,6 +82,8 @@ export function PlatformAdminDashboard({
           <AnnouncementsPanel announcements={summary.announcements} />
         </Col>
       </Row>
+
+      <AdminSummaryTables userProfile={bootstrap.userProfile} summary={summary} />
 
       <OngoingTripsTable trips={summary.ongoingTrips} />
       <RecentOrdersTable orders={summary.recentOrders} />

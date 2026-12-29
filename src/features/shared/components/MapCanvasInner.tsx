@@ -5,6 +5,7 @@ import L from "leaflet";
 import { Circle, MapContainer, Marker, Polyline, Popup, TileLayer, useMapEvents } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
 import type { GeoCoordinate, VehicleLocationPoint } from "@/core/contracts/domain";
+import { color } from "@/core/theme/tokens";
 export { haversineMeters } from "@/features/shared/utils/geoMath";
 
 export interface MapMarkerItem {
@@ -35,7 +36,7 @@ function createPinIcon(bgColor: string, label?: string) {
     className: "lodbod-map-pin",
     iconSize: [28, 28],
     iconAnchor: [14, 14],
-    html: `<div style="width:28px;height:28px;border-radius:50%;background:${bgColor};border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.35);display:flex;align-items:center;justify-content:center;color:#fff;font-size:11px;font-weight:700;">${
+    html: `<div style="width:28px;height:28px;border-radius:50%;background:${bgColor};border:2px solid #fff;box-shadow:0 2px 6px rgba(16,24,40,0.35);display:flex;align-items:center;justify-content:center;color:#fff;font-size:11px;font-weight:700;">${
       label ?? ""
     }</div>`,
   });
@@ -87,7 +88,15 @@ export default function MapCanvasInner({
   }, [vehicles, clusterGridDegrees]);
 
   return (
-    <div style={{ width: "100%", height, borderRadius: 10, overflow: "hidden" }}>
+    <div
+      style={{
+        width: "100%",
+        height,
+        borderRadius: 12,
+        overflow: "hidden",
+        border: `1px solid ${color.BORDER_GREY}`,
+      }}
+    >
       <MapContainer
         center={[center.lat, center.lng]}
         zoom={zoom}
@@ -106,7 +115,7 @@ export default function MapCanvasInner({
               <Marker
                 key={`cluster-${item.key}`}
                 position={[item.lat, item.lng]}
-                icon={createPinIcon("#333333", String(item.items.length))}
+                icon={createPinIcon(color.DARK, String(item.items.length))}
               >
                 <Popup>
                   <strong>{item.items.length} Vehicles in Cluster</strong>
@@ -123,8 +132,8 @@ export default function MapCanvasInner({
           const v = item.vehicle;
           const pinColor =
             v.status === "EN_ROUTE" || v.status === "JOURNEY_STARTED"
-              ? "#1a9c46"
-              : "#EA5A29";
+              ? color.SUCCESS
+              : color.PRIMARY;
           return (
             <Marker
               key={`veh-${v.vehicleId}`}
@@ -136,7 +145,7 @@ export default function MapCanvasInner({
             >
               <Popup>
                 <div style={{ minWidth: 160 }}>
-                  <div style={{ fontWeight: 700 }}>{v.vehicleNumber}</div>
+                  <div style={{ fontWeight: 700, color: color.TEXT_COLOR }}>{v.vehicleNumber}</div>
                   {v.driverName && <div>Driver: {v.driverName}</div>}
                   <div>Status: {v.status}</div>
                   <div>Speed: {v.speed} km/h</div>
@@ -150,7 +159,7 @@ export default function MapCanvasInner({
           <Marker
             key={`m-${m.id}`}
             position={[m.lat, m.lng]}
-            icon={createPinIcon(m.color ?? "#EA5A29")}
+            icon={createPinIcon(m.color ?? color.PRIMARY)}
           >
             <Popup>
               <strong>{m.title}</strong>
@@ -164,7 +173,7 @@ export default function MapCanvasInner({
             key={`cp-${cp.id}`}
             center={[cp.lat, cp.lng]}
             radius={cp.radiusMeters}
-            pathOptions={{ color: "#EA5A29", fillColor: "#EA5A29", fillOpacity: 0.15 }}
+            pathOptions={{ color: color.PRIMARY, fillColor: color.PRIMARY, fillOpacity: 0.15 }}
           >
             <Popup>
               <strong>{cp.name}</strong>
@@ -176,7 +185,7 @@ export default function MapCanvasInner({
         {routePoints.length > 1 && (
           <Polyline
             positions={routePoints.map((p) => [p.lat, p.lng])}
-            pathOptions={{ color: "#EA5A29", weight: 4 }}
+            pathOptions={{ color: color.PRIMARY, weight: 4 }}
           />
         )}
       </MapContainer>

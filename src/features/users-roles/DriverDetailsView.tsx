@@ -3,59 +3,110 @@
 import React, { useEffect, useState } from "react";
 import { EditOutlined } from "@ant-design/icons";
 import { Button, Card, Descriptions, Tabs, Tag } from "antd";
+import type { DescriptionsProps } from "antd";
 import { useRouter } from "next/navigation";
 import { hasPermission } from "@/core/auth/rbac";
-import type { DriverDto, TripDto } from "@/core/contracts/domain";
+import type { TripDto } from "@/core/contracts/domain";
 import { useAppStore } from "@/core/store/useAppStore";
 import DataTable from "@/features/shared/components/DataTable";
+import { convertAdToBs } from "@/features/shared/components/NepaliDateInput";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
 import { bffProxy } from "@/features/shared/utils/bffClient";
-import { formatDateOnly, unwrapList } from "./utils";
+import AccessRestrictedCard from "./AccessRestrictedCard";
+import { normalizeDriver, type NormalizedDriver } from "./normalizers";
+import { formatDateOnly, formatDateTime, unwrapList } from "./utils";
+
+interface PointLogRow {
+  id?: number;
+  pointId?: number;
+  totalAmount?: number;
+  amount?: number;
+  pointValue?: number;
+  updatedPointValue?: number;
+  updatedValue?: number;
+  created_at?: string;
+  transactionDate?: string;
+  transactionType?: string;
+  remarks?: string;
+}
 
 export function DriverDetailsView({ driverId }: { driverId: string }) {
   const router = useRouter();
   const userProfile = useAppStore((s) => s.userProfile);
+  const canDetail = hasPermission(userProfile, [
+    "driver:detail",
+    "driver:list_all",
+    "driver:list",
+  ]);
   const canEdit = hasPermission(userProfile, "driver:update");
-  const [driver, setDriver] = useState<DriverDto | null>(null);
+
+  const [driver, setDriver] = useState<NormalizedDriver | null>(null);
   const [trips, setTrips] = useState<TripDto[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [points, setPoints] = useState<PointLogRow[]>([]);
+  const [loading, setLoading] = useState(canDetail);
 
   useEffect(() => {
+    if (!canDetail) return;
+    let active = true;
     const load = async () => {
       setLoading(true);
       try {
         const [driverRes, tripsRes] = await Promise.all([
-          bffProxy<DriverDto>(`users/driver/${driverId}`),
-          bffProxy<TripDto[]>("trip", { query: { page: 1, limit: 20 } }),
+          bffProxy<unknown>(`users/driver/${driverId}`),
+          bffProxy<unknown>("trip/v2", { query: { page: 1, limit: 20 } }),
         ]);
+        if (!active) return;
+
         if (driverRes.success && driverRes.data) {
-          setDriver(driverRes.data);
+          const normalized = normalizeDriver(driverRes.data);
+          setDriver(normalized);
+
+          const targetUserId = normalized.userId || normalized.driverId;
+          const ptRes = await bffProxy<unknown>(`payment/point/${targetUserId}`, {
+            query: { page: 1, limit: 20 },
+          });
+          if (active && ptRes.success && ptRes.data) {
+            setPoints(unwrapList<PointLogRow>(ptRes.data, ["points", "data", "items"]));
+          }
         }
         if (tripsRes.success && tripsRes.data) {
-          const allTrips = unwrapList<TripDto>(tripsRes.data, ["trips"]);
+          const allTrips = unwrapList<TripDto>(tripsRes.data, ["trips", "data", "items"]);
           setTrips(allTrips.filter((t) => String(t.driverId) === String(driverId)));
         }
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
     void load();
-  }, [driverId]);
+    return () => {
+      active = false;
+    };
+  }, [canDetail, driverId]);
 
-  const title = driver?.fullName || (driver ? `${driver.firstName} ${driver.lastName}` : `Driver #${driverId}`);
+  if (!canDetail) {
+    return (
+      <AccessRestrictedCard subtitle="You do not have permission (driver:detail) to view driver details." />
+    );
+  }
+
+  const title =
+    driver?.fullName ||
+    (driver ? `${driver.firstName} ${driver.lastName}` : `Driver #${driverId}`);
+
+  const bsExpiry = driver?.licenseExpiry ? convertAdToBs(driver.licenseExpiry) : "";
 
   return (
     <div>
       <PageHeader
-        title={title}
+        title="Driver Details"
         subtitle={`License: ${driver?.licenseNumber ?? "—"}`}
         showBack
         backHref="/driver"
         breadcrumbs={[
           { title: "Dashboard", href: "/" },
           { title: "Drivers", href: "/driver" },
-          { title: title },
+          { title },
         ]}
         extra={
           canEdit && (
@@ -70,42 +121,97 @@ export function DriverDetailsView({ driverId }: { driverId: string }) {
         }
       />
 
-      <Card loading={loading} style={{ borderRadius: 10 }}>
+      <Card loading={loading} style={{ borderRadius: 12 }}>
         <Tabs
           items={[
             {
               key: "profile",
               label: "Driver Profile",
-              children: driver && (
-                <Descriptions bordered column={{ xs: 1, sm: 2 }}>
-                  <Descriptions.Item label="Full Name">{title}</Descriptions.Item>
-                  <Descriptions.Item label="Contact Number">{driver.contactNumber}</Descriptions.Item>
-                  <Descriptions.Item label="Email">{driver.email ?? "—"}</Descriptions.Item>
-                  <Descriptions.Item label="License Number">{driver.licenseNumber}</Descriptions.Item>
-                  <Descriptions.Item label="License Expiry">
-                    {formatDateOnly(driver.licenseExpiry)}
-                  </Descriptions.Item>
-                  <Descriptions.Item label="Citizenship No.">
-                    {driver.citizenshipNumber ?? "—"}
-                  </Descriptions.Item>
-                  <Descriptions.Item label="Vehicle Owner">
-                    {driver.vehicleOwnerName ?? "—"}
-                  </Descriptions.Item>
-                  <Descriptions.Item label="Assigned Vehicle">
-                    {driver.assignedVehicleNumber ? (
+              children: driver && (() => {
+                const items: DescriptionsProps["items"] = [
+                  { key: "firstName", label: "First Name", children: driver.firstName || "—" },
+                  {
+                    key: "middleName",
+                    label: "Middle Name",
+                    children: driver.middleName || "—",
+                  },
+                  { key: "lastName", label: "Last Name", children: driver.lastName || "—" },
+                  {
+                    key: "contactNumber",
+                    label: "Contact Number",
+                    children: driver.contactNumber || "—",
+                  },
+                  {
+                    key: "vehicleOwner",
+                    label: "Vehicle Owner",
+                    children: driver.vehicleOwnerName || "—",
+                  },
+                  {
+                    key: "assignedVehicle",
+                    label: "Assigned Vehicle",
+                    children: driver.assignedVehicleNumber ? (
                       <Tag color="blue">{driver.assignedVehicleNumber}</Tag>
                     ) : (
                       "Unassigned"
-                    )}
-                  </Descriptions.Item>
-                  <Descriptions.Item label="Account Status">
-                    <StatusTag status={driver.status} />
-                  </Descriptions.Item>
-                  <Descriptions.Item label="TQMS Verification">
-                    <StatusTag status={driver.tqmsStatus ?? "PENDING"} />
-                  </Descriptions.Item>
-                </Descriptions>
-              ),
+                    ),
+                  },
+                  {
+                    key: "state",
+                    label: "State",
+                    children: driver.userAddress?.state || "—",
+                  },
+                  {
+                    key: "district",
+                    label: "District",
+                    children: driver.userAddress?.district || "—",
+                  },
+                  {
+                    key: "localLevel",
+                    label: "Local Level",
+                    children: driver.userAddress?.localLevel || "—",
+                  },
+                  {
+                    key: "streetAddress",
+                    label: "Street Address",
+                    children: driver.userAddress?.streetAddress || "—",
+                  },
+                  {
+                    key: "licenseNumber",
+                    label: "License Number",
+                    children: driver.licenseNumber || "—",
+                  },
+                  {
+                    key: "licenseExpiry",
+                    label: "License Expiry Date",
+                    children: driver.licenseExpiry
+                      ? `${formatDateOnly(driver.licenseExpiry)}${
+                          bsExpiry ? ` (${bsExpiry})` : ""
+                        }`
+                      : "—",
+                  },
+                  {
+                    key: "citizenship",
+                    label: "Citizenship Number",
+                    children: driver.citizenshipNumber || "—",
+                  },
+                  {
+                    key: "points",
+                    label: "Points",
+                    children: <Tag color="gold">{driver.pointsBalance} pts</Tag>,
+                  },
+                  {
+                    key: "status",
+                    label: "Account Status",
+                    children: <StatusTag status={driver.status} />,
+                  },
+                  {
+                    key: "tqms",
+                    label: "TQMS Verification",
+                    children: <StatusTag status={driver.tqmsStatus ?? "PENDING"} />,
+                  },
+                ];
+                return <Descriptions bordered column={{ xs: 1, sm: 2 }} items={items} />;
+              })(),
             },
             {
               key: "trips",
@@ -124,6 +230,40 @@ export function DriverDetailsView({ driverId }: { driverId: string }) {
                       dataIndex: "status",
                       key: "status",
                       render: (s: string) => <StatusTag status={s} />,
+                    },
+                  ]}
+                />
+              ),
+            },
+            {
+              key: "points",
+              label: `Point Purchase Records (${points.length})`,
+              children: (
+                <DataTable<PointLogRow>
+                  rowKey={(r) => String(r.pointId ?? r.id ?? Math.random())}
+                  dataSource={points}
+                  columns={[
+                    {
+                      title: "Amount",
+                      key: "amount",
+                      render: (_, r) => r.totalAmount ?? r.amount ?? 0,
+                    },
+                    { title: "Point Value", dataIndex: "pointValue", key: "pointValue" },
+                    {
+                      title: "Updated Value",
+                      key: "updatedValue",
+                      render: (_, r) => r.updatedPointValue ?? r.updatedValue ?? 0,
+                    },
+                    {
+                      title: "Transaction Date",
+                      key: "date",
+                      render: (_, r) => formatDateTime(r.created_at ?? r.transactionDate),
+                    },
+                    {
+                      title: "Remarks",
+                      key: "remarks",
+                      render: (_, r) =>
+                        r.remarks || r.transactionType?.toUpperCase() || "—",
                     },
                   ]}
                 />

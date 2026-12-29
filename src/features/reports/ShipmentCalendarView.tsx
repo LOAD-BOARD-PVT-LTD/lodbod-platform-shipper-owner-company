@@ -1,9 +1,9 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import { DownloadOutlined } from "@ant-design/icons";
 import {
-  DownloadOutlined } from "@ant-design/icons";
-import { Badge,
+  Badge,
   Button,
   Calendar,
   Card,
@@ -15,30 +15,70 @@ import { Badge,
 } from "antd";
 import type { Dayjs } from "dayjs";
 import dayjs from "dayjs";
-import type { OrderDto } from "@/core/contracts/domain";
+import { appMessage as message } from "@/core/theme/feedback";
 import { color } from "@/core/theme/tokens";
 import { convertAdToBs } from "@/features/shared/components/NepaliDateInput";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
 import { bffProxy } from "@/features/shared/utils/bffClient";
-import { exportRowsToExcel } from "@/features/shared/utils/exportExcel";
 import { unwrapList } from "@/features/users-roles/utils";
-import { appMessage as message } from "@/core/theme/feedback";
+import { downloadRowsAsCsv } from "./ReportTableShell";
+
+interface CalendarOrderItem {
+  orderId: number;
+  orderCode: string;
+  shipperName: string;
+  pickupDate: string;
+  pickupLocation: string;
+  deliveryLocation: string;
+  weight: number;
+  unitName: string;
+  status: string;
+}
+
+function normalizeCalendarItem(raw: unknown, idx: number): CalendarOrderItem {
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const pickupObj =
+    o.pickup && typeof o.pickup === "object" ? (o.pickup as Record<string, unknown>) : null;
+  const deliveryObj =
+    o.delivery && typeof o.delivery === "object"
+      ? (o.delivery as Record<string, unknown>)
+      : null;
+
+  const rawDate = String(
+    pickupObj?.date ?? o.pickupDate ?? o.date ?? o.createdAt ?? ""
+  ).slice(0, 10);
+
+  return {
+    orderId: Number(o.orderId ?? o.id ?? idx + 1),
+    orderCode: String(o.orderCode ?? o.orderNumber ?? `ORD-${idx + 1}`),
+    shipperName: String(o.shipperName ?? "Shipper"),
+    pickupDate: rawDate,
+    pickupLocation: String(pickupObj?.locationName ?? o.pickupLocation ?? "—"),
+    deliveryLocation: String(deliveryObj?.locationName ?? o.deliveryLocation ?? "—"),
+    weight: Number(o.totalWeight ?? o.weight ?? 0),
+    unitName: String(o.unitName ?? "Ton"),
+    status: String(o.status ?? "NEW"),
+  };
+}
 
 export function ShipmentCalendarView() {
   const [calendarMode, setCalendarMode] = useState<"AD" | "BS">("AD");
-  const [orders, setOrders] = useState<OrderDto[]>([]);
+  const [orders, setOrders] = useState<CalendarOrderItem[]>([]);
   const [selectedDate, setSelectedDate] = useState<Dayjs>(() => dayjs("2026-12-24"));
-  const [dayOrders, setDayOrders] = useState<OrderDto[] | null>(null);
+  const [dayOrders, setDayOrders] = useState<CalendarOrderItem[] | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     const load = async () => {
       setLoading(true);
       try {
-        const res = await bffProxy<OrderDto[]>("order", { query: { page: 1, limit: 100 } });
+        const res = await bffProxy<unknown>("order/shipper/calendar-report/v2", {
+          query: { page: 1, limit: 100 },
+        });
         if (res.success && res.data) {
-          setOrders(unwrapList<OrderDto>(res.data, ["orders"]));
+          const list = unwrapList<unknown>(res.data, ["orders", "calendar", "items", "data"]);
+          setOrders(list.map(normalizeCalendarItem));
         }
       } finally {
         setLoading(false);
@@ -48,9 +88,9 @@ export function ShipmentCalendarView() {
   }, []);
 
   const ordersByDate = useMemo(() => {
-    const map = new Map<string, OrderDto[]>();
+    const map = new Map<string, CalendarOrderItem[]>();
     for (const o of orders) {
-      const key = o.pickup?.date;
+      const key = o.pickupDate;
       if (!key) continue;
       const list = map.get(key) ?? [];
       list.push(o);
@@ -59,20 +99,21 @@ export function ShipmentCalendarView() {
     return map;
   }, [orders]);
 
-  const handleExport = async () => {
+  const handleExport = () => {
     try {
-      await exportRowsToExcel(
+      downloadRowsAsCsv(
         orders.map((o) => ({
           "Order Code": o.orderCode,
           Shipper: o.shipperName,
-          "Pickup Date (AD)": o.pickup.date,
-          "Pickup Date (BS)": convertAdToBs(o.pickup.date),
-          Pickup: o.pickup.locationName,
-          Delivery: o.delivery.locationName,
+          "Pickup Date (AD)": o.pickupDate,
+          "Pickup Date (BS)": o.pickupDate ? convertAdToBs(o.pickupDate) : "—",
+          Pickup: o.pickupLocation,
+          Delivery: o.deliveryLocation,
           Status: o.status,
         })),
         "shipment_calendar_report"
       );
+      message.success("CSV report downloaded.");
     } catch (err) {
       message.warning(err instanceof Error ? err.message : "Export failed");
     }
@@ -117,8 +158,8 @@ export function ShipmentCalendarView() {
               value={calendarMode}
               onChange={(val) => setCalendarMode(val as "AD" | "BS")}
             />
-            <Button icon={<DownloadOutlined />} onClick={() => void handleExport()}>
-              Export Excel
+            <Button icon={<DownloadOutlined />} onClick={handleExport}>
+              Export CSV
             </Button>
           </Space>
         }
@@ -168,7 +209,7 @@ export function ShipmentCalendarView() {
                     <StatusTag status={o.status} />
                   </Space>
                 }
-                description={`${o.pickup.locationName} → ${o.delivery.locationName} (${o.totalWeight} ${o.unitName})`}
+                description={`${o.pickupLocation} → ${o.deliveryLocation} (${o.weight} ${o.unitName})`}
               />
             </List.Item>
           )}

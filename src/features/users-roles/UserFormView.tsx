@@ -1,17 +1,17 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Button, Card, Col, Form, Input, Row, Select, Space, Spin, Switch } from "antd";
+import { Button, Card, Col, Form, Input, Row, Select, Space, Spin } from "antd";
 import { useRouter } from "next/navigation";
 import { hasPermission, isShipper, isStaff } from "@/core/auth/rbac";
-import type { UserEntity } from "@/core/contracts/auth";
 import type { RoleDto } from "@/core/contracts/domain";
 import { useAppStore } from "@/core/store/useAppStore";
+import { appMessage as message } from "@/core/theme/feedback";
 import PageHeader from "@/features/shared/components/PageHeader";
 import { bffProxy } from "@/features/shared/utils/bffClient";
 import AccessRestrictedCard from "./AccessRestrictedCard";
+import { normalizePlatformUser } from "./normalizers";
 import { unwrapList } from "./utils";
-import { appMessage as message } from "@/core/theme/feedback";
 
 export function UserFormView({ userId }: { userId?: string }) {
   const router = useRouter();
@@ -22,8 +22,10 @@ export function UserFormView({ userId }: { userId?: string }) {
 
   const [form] = Form.useForm();
   const [roles, setRoles] = useState<RoleDto[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(canAccess);
   const [submitting, setSubmitting] = useState(false);
+  const [initialEmail, setInitialEmail] = useState<string>("");
+  const [initialContact, setInitialContact] = useState<string>("");
 
   useEffect(() => {
     if (!canAccess) return;
@@ -31,26 +33,46 @@ export function UserFormView({ userId }: { userId?: string }) {
     const loadInitial = async () => {
       try {
         const [rolesRes, userRes] = await Promise.all([
-          bffProxy<RoleDto[]>("roles", { query: { page: 1, limit: 50 } }),
-          isEdit ? bffProxy<UserEntity>(`users/${userId}`) : Promise.resolve(null),
+          bffProxy<unknown>("roles/created", { query: { page: 1, limit: 100 } }),
+          isEdit ? bffProxy<unknown>(`users/platform-admin/${userId}`) : Promise.resolve(null),
         ]);
         if (!active) return;
+
         if (rolesRes.success && rolesRes.data) {
-          setRoles(unwrapList<RoleDto>(rolesRes.data, ["roles"]));
+          const list = unwrapList<RoleDto>(rolesRes.data, ["roles", "data", "items"]);
+          setRoles(list);
         }
-        if (userRes?.success && userRes.data) {
-          const u = userRes.data;
+
+        let rawUser: unknown = userRes?.success && userRes.data ? userRes.data : null;
+        if (isEdit && !rawUser) {
+          const fallbackRes = await bffProxy<unknown>(`users/get-user/${userId}`);
+          if (active && fallbackRes.success && fallbackRes.data) {
+            rawUser = fallbackRes.data;
+          }
+        }
+        if (isEdit && !rawUser) {
+          const listRes = await bffProxy<unknown>("users/new-user", {
+            query: { page: 1, limit: 100 },
+          });
+          if (active && listRes.success && listRes.data) {
+            const all = unwrapList<unknown>(listRes.data, ["users", "data", "items"]).map(
+              normalizePlatformUser
+            );
+            rawUser = all.find((u) => String(u.userId) === String(userId)) ?? null;
+          }
+        }
+
+        if (rawUser) {
+          const u = normalizePlatformUser(rawUser);
+          setInitialEmail(u.email ?? "");
+          setInitialContact(u.contactNumber ?? "");
           form.setFieldsValue({
             firstName: u.firstName,
             middleName: u.middleName ?? "",
             lastName: u.lastName,
             email: u.email,
             contactNumber: u.contactNumber,
-            address: u.address ?? "",
-            roleId: u.roles?.[0]?.roleId,
-            designation: u.staff?.designation ?? "",
-            shipperTripAccess: u.staff?.shipperTripAccess ?? false,
-            isApproved: u.isApproved ?? true,
+            roleId: (u.roles ?? []).map((r) => r.roleId),
           });
         }
       } finally {
@@ -63,16 +85,72 @@ export function UserFormView({ userId }: { userId?: string }) {
     };
   }, [canAccess, isEdit, userId, form]);
 
-  const handleSubmit = async (values: Record<string, unknown>) => {
+  const checkUniqueEmail = async (email: string) => {
+    const val = email.trim();
+    if (!val || (isEdit && val === initialEmail)) return;
+    const res = await bffProxy<unknown>("users/unique-email", {
+      method: "PUT",
+      body: { email: val },
+    });
+    if (!res.success) {
+      form.setFields([
+        {
+          name: "email",
+          errors: [res.error?.message || "Email already exists"],
+        },
+      ]);
+    }
+  };
+
+  const checkUniqueContact = async (contactNumber: string) => {
+    const val = contactNumber.trim();
+    if (!val || !/^[0-9]{10}$/.test(val) || (isEdit && val === initialContact)) return;
+    const res = await bffProxy<unknown>("users/unique-contact-number", {
+      method: "PUT",
+      body: { contactNumber: val },
+    });
+    if (!res.success) {
+      form.setFields([
+        {
+          name: "contactNumber",
+          errors: [res.error?.message || "Contact number already exists"],
+        },
+      ]);
+    }
+  };
+
+  const handleSubmit = async (values: {
+    firstName: string;
+    middleName?: string;
+    lastName: string;
+    email: string;
+    contactNumber: string;
+    roleId: number[];
+  }) => {
     setSubmitting(true);
     try {
-      const res = await bffProxy(isEdit ? `users/${userId}` : "users", {
-        method: isEdit ? "PUT" : "POST",
-        body: values,
-      });
+      const payload = {
+        firstName: values.firstName.trim(),
+        middleName: values.middleName?.trim() || "",
+        lastName: values.lastName.trim(),
+        email: values.email.trim(),
+        contactNumber: values.contactNumber.trim(),
+        roleId: Array.isArray(values.roleId) ? values.roleId : [values.roleId],
+      };
+
+      const res = isEdit
+        ? await bffProxy(`users/new-user/${userId}`, {
+            method: "PUT",
+            body: payload,
+          })
+        : await bffProxy("users/new-user", {
+            method: "POST",
+            body: payload,
+          });
+
       if (res.success) {
         message.success(
-          isEdit ? "User updated successfully." : "User created successfully."
+          isEdit ? "Users edited successfully." : "User created successfully."
         );
         router.push("/users");
       } else {
@@ -96,8 +174,18 @@ export function UserFormView({ userId }: { userId?: string }) {
   return (
     <div>
       <PageHeader
-        title={isEdit ? `Edit ${staffMode ? "Staff" : "User"}` : `Create ${staffMode ? "Staff" : "User"}`}
-        subtitle="Enter personal details, contact credentials, and assigned role"
+        title={
+          isEdit
+            ? staffMode
+              ? "Edit Staff"
+              : "Edit User"
+            : staffMode
+            ? "Create Staff"
+            : "Create Platform Admin"
+        }
+        subtitle={`Track, manage and ${isEdit ? "edit" : "create"} ${
+          staffMode ? "staff" : "users"
+        }.`}
         showBack
         backHref="/users"
         breadcrumbs={[
@@ -107,120 +195,107 @@ export function UserFormView({ userId }: { userId?: string }) {
         ]}
       />
 
-      <Spin spinning={loading}><Card style={{ maxWidth: 860, borderRadius: 10 }}>
-        <Form
-          form={form}
-          layout="vertical"
-          onFinish={(vals) => void handleSubmit(vals)}
-          initialValues={{ isApproved: true, shipperTripAccess: true }}
-        >
-          <Row gutter={16}>
-            <Col xs={24} md={8}>
-              <Form.Item
-                name="firstName"
-                label="First Name"
-                rules={[{ required: true, message: "First name is required" }]}
-              >
-                <Input placeholder="Enter first name" />
-              </Form.Item>
-            </Col>
-            <Col xs={24} md={8}>
-              <Form.Item name="middleName" label="Middle Name">
-                <Input placeholder="Optional middle name" />
-              </Form.Item>
-            </Col>
-            <Col xs={24} md={8}>
-              <Form.Item
-                name="lastName"
-                label="Last Name"
-                rules={[{ required: true, message: "Last name is required" }]}
-              >
-                <Input placeholder="Enter last name" />
-              </Form.Item>
-            </Col>
-          </Row>
+      <Spin spinning={loading}>
+        <Card style={{ maxWidth: 820, borderRadius: 12 }}>
+          <Form
+            form={form}
+            layout="vertical"
+            onFinish={(vals) => void handleSubmit(vals)}
+            initialValues={{ middleName: "" }}
+          >
+            <Row gutter={16}>
+              <Col xs={24} md={8}>
+                <Form.Item
+                  name="firstName"
+                  label="First Name"
+                  rules={[{ required: true, message: "Please input your first name!" }]}
+                >
+                  <Input placeholder="Enter first name" />
+                </Form.Item>
+              </Col>
+              <Col xs={24} md={8}>
+                <Form.Item name="middleName" label="Middle Name">
+                  <Input placeholder="Optional middle name" />
+                </Form.Item>
+              </Col>
+              <Col xs={24} md={8}>
+                <Form.Item
+                  name="lastName"
+                  label="Last Name"
+                  rules={[{ required: true, message: "Please input your last name!" }]}
+                >
+                  <Input placeholder="Enter last name" />
+                </Form.Item>
+              </Col>
+            </Row>
 
-          <Row gutter={16}>
-            <Col xs={24} md={12}>
-              <Form.Item
-                name="email"
-                label="Email Address"
-                rules={[
-                  { required: true, message: "Email is required" },
-                  { type: "email", message: "Enter a valid email address" },
-                ]}
-              >
-                <Input placeholder="user@lodbod.com" />
-              </Form.Item>
-            </Col>
-            <Col xs={24} md={12}>
-              <Form.Item
-                name="contactNumber"
-                label="Contact Number"
-                rules={[
-                  { required: true, message: "Contact number is required" },
-                  { pattern: /^[0-9]{10}$/, message: "Enter a 10-digit Nepal mobile number" },
-                ]}
-              >
-                <Input placeholder="98XXXXXXXX" />
-              </Form.Item>
-            </Col>
-          </Row>
-
-          <Row gutter={16}>
-            <Col xs={24} md={12}>
-              <Form.Item
-                name="roleId"
-                label="Assigned Role"
-                rules={[{ required: true, message: "Please select a role" }]}
-              >
-                <Select
-                  placeholder="Select role"
-                  options={roles.map((r) => ({
-                    label: `${r.roleName} (${r.roleCode})`,
-                    value: r.roleId,
-                  }))}
-                />
-              </Form.Item>
-            </Col>
-            <Col xs={24} md={12}>
-              <Form.Item name="address" label="Address">
-                <Input placeholder="Street / City / District" />
-              </Form.Item>
-            </Col>
-          </Row>
-
-          {staffMode && (
             <Row gutter={16}>
               <Col xs={24} md={12}>
-                <Form.Item name="designation" label="Staff Designation">
-                  <Input placeholder="e.g. Dispatch Officer" />
+                <Form.Item
+                  name="email"
+                  label="Email"
+                  rules={[
+                    { required: true, message: "Please input your Email!" },
+                    { type: "email", message: "Please enter a valid email address" },
+                  ]}
+                >
+                  <Input
+                    placeholder="user@lodbod.com"
+                    onBlur={(e) => void checkUniqueEmail(e.target.value)}
+                  />
                 </Form.Item>
               </Col>
               <Col xs={24} md={12}>
                 <Form.Item
-                  name="shipperTripAccess"
-                  label="Live Trip Tracking Access"
-                  valuePropName="checked"
+                  name="contactNumber"
+                  label="Contact Number"
+                  rules={[
+                    { required: true, message: "Please input your contact number!" },
+                    {
+                      pattern: /^(97|98)[0-9]{8}$|^[0-9]{10}$/,
+                      message: "Enter a valid 10-digit mobile number",
+                    },
+                  ]}
                 >
-                  <Switch checkedChildren="Enabled" unCheckedChildren="Disabled" />
+                  <Input
+                    placeholder="98XXXXXXXX"
+                    onBlur={(e) => void checkUniqueContact(e.target.value)}
+                  />
                 </Form.Item>
               </Col>
             </Row>
-          )}
 
-          <Form.Item name="isApproved" label="Account Active & Approved" valuePropName="checked">
-            <Switch checkedChildren="Approved" unCheckedChildren="Pending" />
-          </Form.Item>
+            <Row gutter={16}>
+              <Col xs={24} md={12}>
+                <Form.Item
+                  name="roleId"
+                  label="Choose Roles"
+                  rules={[{ required: true, message: "Please select at least one role!" }]}
+                >
+                  <Select
+                    mode="multiple"
+                    optionFilterProp="label"
+                    placeholder="Select roles"
+                    options={roles.map((r) => ({
+                      label: r.roleName,
+                      value: r.roleId,
+                    }))}
+                  />
+                </Form.Item>
+              </Col>
+            </Row>
 
-          <Space>
-            <Button onClick={() => router.push("/users")}>Cancel</Button>
-            <Button type="primary" htmlType="submit" loading={submitting}>
-              {isEdit ? "Update User" : "Create User"}
-            </Button>
-          </Space>
-        </Form>
-      </Card></Spin>
+            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 8 }}>
+              <Space>
+                <Button onClick={() => router.push("/users")}>Cancel</Button>
+                <Button type="primary" htmlType="submit" loading={submitting}>
+                  Submit
+                </Button>
+              </Space>
+            </div>
+          </Form>
+        </Card>
+      </Spin>
     </div>
   );
 }

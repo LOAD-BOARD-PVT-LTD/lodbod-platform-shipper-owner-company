@@ -2,10 +2,11 @@
 
 import React, { useState } from "react";
 import { Alert, Button, Form, Input, Modal, Typography } from "antd";
-import { CheckCircleFilled, LockOutlined } from "@ant-design/icons";
+import { ArrowLeftOutlined, CheckCircleFilled, LockOutlined } from "@ant-design/icons";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { color } from "@/core/theme/tokens";
+import { appMessage as message } from "@/core/theme/feedback";
 import { bffProxy } from "@/features/shared/utils/bffClient";
 import { validatePasswordStrength } from "../utils/validation";
 import AuthSplitLayout from "./AuthSplitLayout";
@@ -50,7 +51,9 @@ export function ResetPasswordView() {
       });
 
       if (!res.success) {
-        setErrorMsg(res.error?.message || "Failed to reset password.");
+        const msg = res.error?.message || "Failed to reset password.";
+        setErrorMsg(msg);
+        message.error(msg);
         return;
       }
 
@@ -66,6 +69,19 @@ export function ResetPasswordView() {
     <>
       <AuthSplitLayout>
         <div style={{ marginBottom: 24 }}>
+          <Link
+            href="/login"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              color: color.TEXT,
+              fontSize: 13,
+              marginBottom: 12,
+            }}
+          >
+            <ArrowLeftOutlined /> Back to Login
+          </Link>
           <Typography.Title
             level={2}
             style={{ margin: 0, color: color.TEXT_COLOR, fontWeight: 700 }}
@@ -90,6 +106,7 @@ export function ResetPasswordView() {
           form={form}
           layout="vertical"
           initialValues={{ username: usernameParam }}
+          onValuesChange={() => setErrorMsg(null)}
           onFinish={(vals) => void handleReset(vals)}
           requiredMark={false}
         >

@@ -2,20 +2,21 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { UserOutlined } from "@ant-design/icons";
-import { Button, Form, Select, Space, Tag, Typography } from "antd";
+import { Alert, Button, Form, Select, Space, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useRouter } from "next/navigation";
 import { hasPermission } from "@/core/auth/rbac";
 import { useAppStore } from "@/core/store/useAppStore";
 import { color } from "@/core/theme/tokens";
+import { appMessage as message } from "@/core/theme/feedback";
 import DataTable from "@/features/shared/components/DataTable";
 import FilterDrawer from "@/features/shared/components/FilterDrawer";
 import PageHeader from "@/features/shared/components/PageHeader";
-import StatusTag from "@/features/shared/components/StatusTag";
 import { bffProxy } from "@/features/shared/utils/bffClient";
 import { formatNpr } from "./constants";
 import {
   extractListTotal,
+  formatScheduleWindow,
   normalizeRequestOrderList,
   type NormalizedRequestOrderRow,
 } from "./orderUtils";
@@ -24,13 +25,14 @@ export function BidRequestsView() {
   const router = useRouter();
   const userProfile = useAppStore((s) => s.userProfile);
   const canViewDetail = hasPermission(userProfile, [
+    "bid_request:list_all",
     "bid_request:detail",
-    "bid_request:delete",
     "bid_request:update",
     "order:detail",
   ]);
 
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [items, setItems] = useState<NormalizedRequestOrderRow[]>([]);
   const [total, setTotal] = useState(0);
   const [search, setSearch] = useState("");
@@ -40,25 +42,60 @@ export function BidRequestsView() {
   const [pageSize, setPageSize] = useState(10);
 
   const fetchItems = useCallback(async () => {
-    const query: Record<string, string | number | boolean | undefined> = {
-      page,
-      limit: pageSize,
-    };
-    if (statusFilter) {
-      query.status = statusFilter;
+    try {
+      const query: Record<string, string | number | boolean | undefined> = {
+        page,
+        limit: pageSize,
+      };
+      if (statusFilter) {
+        query.status = statusFilter;
+      }
+
+      const res = await bffProxy<unknown>("order/requestandorder", { query });
+      if (res.success && res.data) {
+        const rows = normalizeRequestOrderList(res.data);
+        if (rows.length > 0) {
+          return {
+            rows,
+            total: res.meta?.total ?? extractListTotal(res.data, rows.length),
+            errorMsg: null,
+          };
+        }
+      }
+
+      const bidsRes = await bffProxy<unknown>("order/bids", { query });
+      if (!bidsRes.success) {
+        return {
+          rows: [] as NormalizedRequestOrderRow[],
+          total: 0,
+          errorMsg:
+            bidsRes.error?.message ?? res.error?.message ?? "Failed to load bid requests.",
+        };
+      }
+      if (!bidsRes.data) {
+        return { rows: [] as NormalizedRequestOrderRow[], total: 0, errorMsg: null };
+      }
+      const bidRows = normalizeRequestOrderList(bidsRes.data);
+      return {
+        rows: bidRows,
+        total: bidsRes.meta?.total ?? extractListTotal(bidsRes.data, bidRows.length),
+        errorMsg: null,
+      };
+    } catch (err) {
+      return {
+        rows: [] as NormalizedRequestOrderRow[],
+        total: 0,
+        errorMsg: err instanceof Error ? err.message : "Failed to load bid requests.",
+      };
     }
-    const res = await bffProxy<unknown>("order/requestandorder", { query });
-    if (!res.success || !res.data) {
-      return { rows: [] as NormalizedRequestOrderRow[], total: 0 };
-    }
-    const rows = normalizeRequestOrderList(res.data);
-    return { rows, total: res.meta?.total ?? extractListTotal(res.data, rows.length) };
   }, [page, pageSize, statusFilter]);
 
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
       const result = await fetchItems();
+      setErrorMsg(result.errorMsg);
+      if (result.errorMsg) message.error(result.errorMsg);
       setItems(result.rows);
       setTotal(result.total);
     } finally {
@@ -71,6 +108,8 @@ export function BidRequestsView() {
     fetchItems()
       .then((result) => {
         if (!active) return;
+        setErrorMsg(result.errorMsg);
+        if (result.errorMsg) message.error(result.errorMsg);
         setItems(result.rows);
         setTotal(result.total);
       })
@@ -89,45 +128,56 @@ export function BidRequestsView() {
       (br) =>
         br.needNumber.toLowerCase().includes(q) ||
         br.requestNumber.toLowerCase().includes(q) ||
-        br.vehicleTypeName.toLowerCase().includes(q) ||
         br.pickup.toLowerCase().includes(q) ||
-        br.drop.toLowerCase().includes(q) ||
-        br.createdBy.toLowerCase().includes(q) ||
-        br.orderType.toLowerCase().includes(q)
+        br.drop.toLowerCase().includes(q)
     );
   }, [items, search]);
 
+  // Exact 7 live columns matching BidRequestList.tsx
   const columns: ColumnsType<NormalizedRequestOrderRow> = [
     {
-      title: "Need Number",
-      dataIndex: "needNumber",
-      key: "needNumber",
-      render: (val: string) => <Typography.Text strong>{val}</Typography.Text>,
-    },
-    {
-      title: "Request Number",
-      dataIndex: "requestNumber",
-      key: "requestNumber",
-    },
-    {
-      title: "Vehicle Type",
-      dataIndex: "vehicleTypeName",
-      key: "vehicleType",
+      title: "No.",
+      key: "no",
+      render: (_, r) => (
+        <div>
+          <div>
+            <Typography.Text strong>{r.needNumber}</Typography.Text>
+          </div>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {r.requestNumber}
+          </Typography.Text>
+        </div>
+      ),
     },
     {
       title: "Pickup",
       dataIndex: "pickup",
       key: "pickup",
+      render: (val: string, r) => (
+        <div>
+          <div>{val}</div>
+          {(r.pickupDate || r.pickupTimeFrom) && (
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {formatScheduleWindow(r.pickupDate, r.pickupTimeFrom, r.pickupTimeTo)}
+            </Typography.Text>
+          )}
+        </div>
+      ),
     },
     {
       title: "Drop",
       dataIndex: "drop",
       key: "drop",
-    },
-    {
-      title: "Created By",
-      dataIndex: "createdBy",
-      key: "createdBy",
+      render: (val: string, r) => (
+        <div>
+          <div>{val}</div>
+          {(r.deliveryDate || r.deliveryTimeFrom) && (
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {formatScheduleWindow(r.deliveryDate, r.deliveryTimeFrom, r.deliveryTimeTo)}
+            </Typography.Text>
+          )}
+        </div>
+      ),
     },
     {
       title: "Weight",
@@ -140,12 +190,6 @@ export function BidRequestsView() {
       key: "bestBidPrice",
       render: (val: number | null) =>
         val !== null ? <Typography.Text strong>{formatNpr(val)}</Typography.Text> : "N/A",
-    },
-    {
-      title: "Order Type",
-      dataIndex: "orderType",
-      key: "orderType",
-      render: (val: string) => <Tag color="blue">{val}</Tag>,
     },
     {
       title: "No. of Bids",
@@ -175,12 +219,6 @@ export function BidRequestsView() {
         </div>
       ),
     },
-    {
-      title: "Status",
-      dataIndex: "status",
-      key: "status",
-      render: (s: string) => <StatusTag status={s} />,
-    },
     ...(canViewDetail
       ? [
           {
@@ -190,7 +228,7 @@ export function BidRequestsView() {
             render: (_: unknown, r: NormalizedRequestOrderRow) => {
               const targetId = r.vehicleSpecificationId || r.bidRequestId || r.orderId;
               return (
-                <Space size="small" wrap>
+                <Space size="small">
                   <Button
                     size="small"
                     type="link"
@@ -198,26 +236,6 @@ export function BidRequestsView() {
                   >
                     View
                   </Button>
-                  <Button
-                    size="small"
-                    type="link"
-                    onClick={() =>
-                      router.push(
-                        `/orders/history/${r.orderId || targetId}?bidRequestId=${r.bidRequestId || targetId}`
-                      )
-                    }
-                  >
-                    History
-                  </Button>
-                  {r.status.toLowerCase() === "expired" && (
-                    <Button
-                      size="small"
-                      type="link"
-                      onClick={() => router.push(`/orders/expired-request/${targetId}`)}
-                    >
-                      Extend
-                    </Button>
-                  )}
                 </Space>
               );
             },
@@ -238,6 +256,21 @@ export function BidRequestsView() {
         ]}
       />
 
+      {errorMsg && (
+        <Alert
+          type="error"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message="Unable to load bid requests"
+          description={errorMsg}
+          action={
+            <Button size="small" onClick={() => void loadData()}>
+              Retry
+            </Button>
+          }
+        />
+      )}
+
       <DataTable<NormalizedRequestOrderRow>
         rowKey="rowKey"
         columns={columns}
@@ -255,10 +288,10 @@ export function BidRequestsView() {
           setSearch(v);
           setPage(1);
         }}
-        searchPlaceholder="Search need no., request no., route, vehicle..."
+        searchPlaceholder="Search need no., request no., pickup, drop..."
         onOpenFilter={() => setFilterOpen(true)}
         onRefresh={loadData}
-        scrollX={1450}
+        scrollX={1100}
       />
 
       <FilterDrawer

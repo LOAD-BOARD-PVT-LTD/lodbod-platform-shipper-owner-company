@@ -156,20 +156,20 @@ export function OrderCsvUploadView() {
 
       <Card style={{ marginBottom: 20, borderRadius: 10 }}>
         <Space wrap size={12}>
-          <a href="/Order_Template.csv" download="Order_Template.csv">
-            <Button
-              type={shipperUser ? "primary" : "default"}
-              icon={<DownloadOutlined />}
-            >
-              Download Shipper Template (Order_Template.csv)
+          <a
+            href={shipperUser ? "/Order_Template.csv" : "/Order_Template_By_Admin.csv"}
+            download={shipperUser ? "Order_Template.csv" : "Order_Template_By_Admin.csv"}
+          >
+            <Button type="primary" icon={<DownloadOutlined />}>
+              Download Template
             </Button>
           </a>
-          <a href="/Order_Template_By_Admin.csv" download="Order_Template_By_Admin.csv">
-            <Button
-              type={!shipperUser ? "primary" : "default"}
-              icon={<DownloadOutlined />}
-            >
-              Download Admin Template (Order_Template_By_Admin.csv)
+          <a
+            href={shipperUser ? "/Order_Template_By_Admin.csv" : "/Order_Template.csv"}
+            download={shipperUser ? "Order_Template_By_Admin.csv" : "Order_Template.csv"}
+          >
+            <Button icon={<DownloadOutlined />}>
+              {shipperUser ? "Admin Template" : "Shipper Template"}
             </Button>
           </a>
         </Space>
@@ -240,7 +240,7 @@ export function OrderCsvUploadView() {
               disabled={!selectedFile || Boolean(parseError) || parsing}
               onClick={handleSubmit}
             >
-              Submit Bulk Orders
+              Submit
             </Button>
           }
         >

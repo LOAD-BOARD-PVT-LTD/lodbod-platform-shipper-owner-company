@@ -7,13 +7,17 @@ import {
   CarOutlined,
   CheckCircleOutlined,
   CloseOutlined,
+  CompassOutlined,
   CreditCardOutlined,
   DollarOutlined,
+  DownOutlined,
   EnvironmentOutlined,
   FileTextOutlined,
   IssuesCloseOutlined,
   LogoutOutlined,
+  MenuFoldOutlined,
   MenuOutlined,
+  MenuUnfoldOutlined,
   MoneyCollectOutlined,
   NotificationOutlined,
   SafetyCertificateOutlined,
@@ -31,6 +35,7 @@ import {
   Badge,
   Button,
   Drawer,
+  Dropdown,
   Grid,
   Layout,
   List,
@@ -53,7 +58,7 @@ import {
 import type { BootstrapPayload } from "@/core/contracts/auth";
 import type { NotificationDto } from "@/core/contracts/domain";
 import { useAppStore } from "@/core/store/useAppStore";
-import { color, typography } from "@/core/theme/tokens";
+import { color, elevation, typography } from "@/core/theme/tokens";
 import { bffFetch, bffProxy, registerUnauthorizedHandler } from "@/features/shared/utils/bffClient";
 import { PortalGateProvider, usePortalGates } from "./PortalGateContext";
 
@@ -62,6 +67,7 @@ const { Sider, Content } = Layout;
 interface MenuItemDef {
   key: string;
   label: React.ReactNode;
+  textLabel: string;
   icon?: React.ReactNode;
   href?: string;
   children?: MenuItemDef[];
@@ -82,11 +88,13 @@ function buildSidebarMenu(
     {
       key: "trip-all",
       label: roleCode === "VEHICLE_OWNER" ? "Created" : "All Trips",
+      textLabel: roleCode === "VEHICLE_OWNER" ? "Created" : "All Trips",
       href: "/trip",
     },
     {
       key: "trip-completed",
       label: "Completed",
+      textLabel: "Completed",
       href: "/completed-trip",
     },
   ];
@@ -94,6 +102,7 @@ function buildSidebarMenu(
     tripItems.push({
       key: "trip-schedule",
       label: "Schedule Trip",
+      textLabel: "Schedule Trip",
       href: "/trip-schedule",
     });
   }
@@ -102,15 +111,18 @@ function buildSidebarMenu(
     {
       key: "dashboard",
       label: "Dashboards",
+      textLabel: "Dashboards",
       icon: <BarChartOutlined />,
       href: "/",
     },
   ];
 
   if (can(["bid_request:list_all", "bid_request:list"])) {
+    const bidsLabel = roleCode === "VEHICLE_OWNER" ? "Bids" : "Requests and Bids";
     topItems.push({
       key: "orders-bids",
-      label: roleCode === "VEHICLE_OWNER" ? "Bids" : "Requests and Bids",
+      label: bidsLabel,
+      textLabel: bidsLabel,
       icon: <CreditCardOutlined />,
       href: "/orders",
     });
@@ -120,6 +132,7 @@ function buildSidebarMenu(
     topItems.push({
       key: "orders-list",
       label: "Orders",
+      textLabel: "Orders",
       icon: <SolutionOutlined />,
       href: "/order",
     });
@@ -129,6 +142,7 @@ function buildSidebarMenu(
     topItems.push({
       key: "vehicle-owner",
       label: "Vehicle Owner",
+      textLabel: "Vehicle Owner",
       icon: <CarOutlined />,
       href: "/vehicle-owner",
     });
@@ -138,6 +152,7 @@ function buildSidebarMenu(
     topItems.push({
       key: "vehicle-shift-requests",
       label: "Vehicle Shift Requests",
+      textLabel: "Vehicle Shift Requests",
       icon: <SyncOutlined />,
       href: "/vehicle-shift-requests",
     });
@@ -147,6 +162,7 @@ function buildSidebarMenu(
     topItems.push({
       key: "cancelled-bids",
       label: "Canceled Bids",
+      textLabel: "Canceled Bids",
       icon: <StopOutlined />,
       href: "/order-cancel",
     });
@@ -165,6 +181,7 @@ function buildSidebarMenu(
     topItems.push({
       key: "trip-group",
       label: "Trip",
+      textLabel: "Trip",
       icon: <EnvironmentOutlined />,
       children: tripItems,
     });
@@ -174,15 +191,18 @@ function buildSidebarMenu(
     topItems.push({
       key: "shipper",
       label: "Shipper",
+      textLabel: "Shipper",
       icon: <ShopOutlined />,
       href: "/shipper",
     });
   }
 
   if (can("user:list_all")) {
+    const usersLabel = isShipper(profile) || isStaff(profile) ? "Staff" : "Users";
     topItems.push({
       key: "users",
-      label: isShipper(profile) || isStaff(profile) ? "Staff" : "Users",
+      label: usersLabel,
+      textLabel: usersLabel,
       icon: <TeamOutlined />,
       href: "/users",
     });
@@ -192,6 +212,7 @@ function buildSidebarMenu(
     topItems.push({
       key: "drivers",
       label: "Drivers",
+      textLabel: "Drivers",
       icon: <UserOutlined />,
       href: "/driver",
     });
@@ -205,6 +226,7 @@ function buildSidebarMenu(
     topItems.push({
       key: "live-tracking",
       label: "Live Tracking",
+      textLabel: "Live Tracking",
       icon: <EnvironmentOutlined />,
       href: "/live-tracking",
     });
@@ -214,6 +236,7 @@ function buildSidebarMenu(
     topItems.push({
       key: "roles",
       label: "Roles and Permissions",
+      textLabel: "Roles and Permissions",
       icon: <SafetyCertificateOutlined />,
       href: "/roles",
     });
@@ -223,15 +246,27 @@ function buildSidebarMenu(
     topItems.push({
       key: "custom-notifications",
       label: "Customized Notification",
+      textLabel: "Customized Notification",
       icon: <NotificationOutlined />,
       children: [
-        { key: "custom-notif-shipper", label: "Shipper", href: "/customized-notifications-shipper" },
+        {
+          key: "custom-notif-shipper",
+          label: "Shipper",
+          textLabel: "Shipper",
+          href: "/customized-notifications-shipper",
+        },
         {
           key: "custom-notif-owner",
           label: "Vehicle Owner",
+          textLabel: "Vehicle Owner",
           href: "/customized-notifications-vehicle-owner",
         },
-        { key: "custom-notif-driver", label: "Driver", href: "/customized-notifications-driver" },
+        {
+          key: "custom-notif-driver",
+          label: "Driver",
+          textLabel: "Driver",
+          href: "/customized-notifications-driver",
+        },
       ],
     });
   }
@@ -240,6 +275,7 @@ function buildSidebarMenu(
     topItems.push({
       key: "subscriptions",
       label: "Subscriptions",
+      textLabel: "Subscriptions",
       icon: <CreditCardOutlined />,
       href: "/subscriptions",
     });
@@ -249,12 +285,18 @@ function buildSidebarMenu(
     topItems.push({
       key: "owner-vehicles",
       label: "Vehicle",
+      textLabel: "Vehicle",
       icon: <CarOutlined />,
       children: [
-        { key: "owner-veh-list", label: "Vehicle", href: "/vehicle" },
-        { key: "owner-veh-pending", label: "Pending", href: "/pending-vehicle" },
-        { key: "owner-veh-approval", label: "Approval", href: "/approval" },
-        { key: "owner-veh-edit-req", label: "Edit Requested", href: "/edit-requested-vehicle" },
+        { key: "owner-veh-list", label: "Vehicle", textLabel: "Vehicle", href: "/vehicle" },
+        { key: "owner-veh-pending", label: "Pending", textLabel: "Pending", href: "/pending-vehicle" },
+        { key: "owner-veh-approval", label: "Approval", textLabel: "Approval", href: "/approval" },
+        {
+          key: "owner-veh-edit-req",
+          label: "Edit Requested",
+          textLabel: "Edit Requested",
+          href: "/edit-requested-vehicle",
+        },
       ],
     });
   }
@@ -267,12 +309,18 @@ function buildSidebarMenu(
   ) {
     const adminVehChildren: MenuItemDef[] = [];
     if (can("vehicle:list_all")) {
-      adminVehChildren.push({ key: "admin-veh-list", label: "Vehicle", href: "/vehicle" });
+      adminVehChildren.push({
+        key: "admin-veh-list",
+        label: "Vehicle",
+        textLabel: "Vehicle",
+        href: "/vehicle",
+      });
     }
     if (can("vehicle_category:list_all")) {
       adminVehChildren.push({
         key: "admin-veh-cat",
         label: "Vehicle Category",
+        textLabel: "Vehicle Category",
         href: "/vehicle-category",
       });
     }
@@ -280,6 +328,7 @@ function buildSidebarMenu(
       adminVehChildren.push({
         key: "admin-veh-type",
         label: "Vehicle Type",
+        textLabel: "Vehicle Type",
         href: "/vehicle-type",
       });
     }
@@ -288,16 +337,19 @@ function buildSidebarMenu(
         {
           key: "admin-veh-awaiting",
           label: "Awaiting Approval Vehicle",
+          textLabel: "Awaiting Approval Vehicle",
           href: "/awaiting-approval-vehicle",
         },
         {
           key: "admin-veh-edit-req",
           label: "Edit Request Vehicle",
+          textLabel: "Edit Request Vehicle",
           href: "/edit-requested-vehicle",
         },
         {
           key: "admin-veh-rejected",
           label: "Rejected Vehicle",
+          textLabel: "Rejected Vehicle",
           href: "/rejected-vehicle",
         }
       );
@@ -306,6 +358,7 @@ function buildSidebarMenu(
       topItems.push({
         key: "admin-vehicles",
         label: "Vehicles",
+        textLabel: "Vehicles",
         icon: <CarOutlined />,
         children: adminVehChildren,
       });
@@ -316,12 +369,19 @@ function buildSidebarMenu(
     topItems.push({
       key: "pending-verification",
       label: "Pending Verification",
+      textLabel: "Pending Verification",
       icon: <CheckCircleOutlined />,
       children: [
-        { key: "tqms-owner", label: "Vehicle Owner", href: "/tqms-vehicle-owner" },
+        {
+          key: "tqms-owner",
+          label: "Vehicle Owner",
+          textLabel: "Vehicle Owner",
+          href: "/tqms-vehicle-owner",
+        },
         {
           key: "tqms-pending-veh",
           label: "TQMS Pending Vehicle",
+          textLabel: "TQMS Pending Vehicle",
           href: "/tqms-pending-vehicle-all",
         },
       ],
@@ -336,10 +396,33 @@ function buildSidebarMenu(
     topItems.push({
       key: "contract-group",
       label: "Contract",
+      textLabel: "Contract",
       icon: <FileTextOutlined />,
       children: [
-        { key: "digital-contract", label: "Digital Contract", href: "/digital-contract" },
-        { key: "contracts-list", label: "Contracts", href: "/contract" },
+        {
+          key: "digital-contract",
+          label: "Digital Contract",
+          textLabel: "Digital Contract",
+          href: "/digital-contract",
+        },
+        {
+          key: "fixed-vehicle-contract",
+          label: "Fixed Vehicle Contract",
+          textLabel: "Fixed Vehicle Contract",
+          href: "/fixed-vehicle-contract",
+        },
+        {
+          key: "variable-vehicle-contract",
+          label: "Variable Vehicle Contract",
+          textLabel: "Variable Vehicle Contract",
+          href: "/variable-vehicle-contract",
+        },
+        {
+          key: "contracts-list",
+          label: "Contracts",
+          textLabel: "Contracts",
+          href: "/contract",
+        },
       ],
     });
   }
@@ -348,6 +431,7 @@ function buildSidebarMenu(
     topItems.push({
       key: "awaiting-account-approval",
       label: "Awaiting Account Approval",
+      textLabel: "Awaiting Account Approval",
       icon: <IssuesCloseOutlined />,
       href: "/awaiting-account-approval",
     });
@@ -357,6 +441,7 @@ function buildSidebarMenu(
     topItems.push({
       key: "user-delete-requests",
       label: "User Deletion Request",
+      textLabel: "User Deletion Request",
       icon: <UsergroupDeleteOutlined />,
       href: "/user-delete-request-report",
     });
@@ -366,6 +451,7 @@ function buildSidebarMenu(
     topItems.push({
       key: "virtual-checkpoint",
       label: "Virtual Checkpoint",
+      textLabel: "Virtual Checkpoint",
       icon: <EnvironmentOutlined />,
       href: "/virtual-checkpoint",
     });
@@ -375,6 +461,7 @@ function buildSidebarMenu(
     topItems.push({
       key: "refund-request",
       label: "Refund Request",
+      textLabel: "Refund Request",
       icon: <MoneyCollectOutlined />,
       href: "/refund-request",
     });
@@ -387,6 +474,7 @@ function buildSidebarMenu(
     topItems.push({
       key: "shipment-tracking",
       label: "Shipment Tracking",
+      textLabel: "Shipment Tracking",
       icon: <EnvironmentOutlined />,
       href: "/shipment-tracking",
     });
@@ -399,6 +487,7 @@ function buildSidebarMenu(
     topItems.push({
       key: "promotions",
       label: "Promotions",
+      textLabel: "Promotions",
       icon: <DollarOutlined />,
       href: "/promotions",
     });
@@ -410,6 +499,7 @@ function buildSidebarMenu(
       contentChildren.push({
         key: "tutorial-content",
         label: "Tutorial Content",
+        textLabel: "Tutorial Content",
         href: "/tutorial-content",
       });
     }
@@ -417,6 +507,7 @@ function buildSidebarMenu(
       contentChildren.push({
         key: "promotional-content",
         label: "Promotional Content",
+        textLabel: "Promotional Content",
         href: "/promotional-content",
       });
     }
@@ -424,18 +515,68 @@ function buildSidebarMenu(
       topItems.push({
         key: "content-group",
         label: "Content",
+        textLabel: "Content",
         icon: <FileTextOutlined />,
         children: contentChildren,
       });
     }
   }
 
+  if (
+    roleCode !== "SHIPPER" &&
+    roleCode !== "VEHICLE_OWNER" &&
+    !roleCode.startsWith("STAFF_") &&
+    can(["device_location:list_all", "report:list_all"])
+  ) {
+    topItems.push({
+      key: "gps-device-group",
+      label: "GPS Device",
+      textLabel: "GPS Device",
+      icon: <CompassOutlined />,
+      children: [
+        {
+          key: "gps-device-report",
+          label: "GPS Device Report",
+          textLabel: "GPS Device Report",
+          href: "/gps-device-report",
+        },
+        {
+          key: "gps-summary-report",
+          label: "Summary Report",
+          textLabel: "Summary Report",
+          href: "/gps-summary-report",
+        },
+        {
+          key: "gps-overspeed-report",
+          label: "Overspeed Report",
+          textLabel: "Overspeed Report",
+          href: "/gps-overspeed-report",
+        },
+      ],
+    });
+  }
+
   const reportChildren: MenuItemDef[] = [];
   if (can("report:list_all")) {
     reportChildren.push(
-      { key: "rep-owner", label: "Vehicle Owner Report", href: "/vehicle-owner-report" },
-      { key: "rep-driver", label: "Driver Report", href: "/driver-report" },
-      { key: "rep-vehicle", label: "Vehicle Report", href: "/vehicle-report" }
+      {
+        key: "rep-owner",
+        label: "Vehicle Owner Report",
+        textLabel: "Vehicle Owner Report",
+        href: "/vehicle-owner-report",
+      },
+      {
+        key: "rep-driver",
+        label: "Driver Report",
+        textLabel: "Driver Report",
+        href: "/driver-report",
+      },
+      {
+        key: "rep-vehicle",
+        label: "Vehicle Report",
+        textLabel: "Vehicle Report",
+        href: "/vehicle-report",
+      }
     );
   }
   if (
@@ -444,11 +585,36 @@ function buildSidebarMenu(
     can(["vehicle:list", "trip:list", "driver:list", "report:list_all", "profile:update"])
   ) {
     reportChildren.push(
-      { key: "rep-expiry", label: "Expiry Report", href: "/expiry-report" },
-      { key: "rep-veh-history", label: "Vehicle Log History", href: "/vehicle-history" },
-      { key: "rep-gps", label: "GPS Report", href: "/GPS-report" },
-      { key: "rep-trip", label: "Trip Report", href: "/trip-report" },
-      { key: "rep-vo-driver", label: "Driver Reports", href: "/driver-reports" }
+      {
+        key: "rep-expiry",
+        label: "Expiry Report",
+        textLabel: "Expiry Report",
+        href: "/expiry-report",
+      },
+      {
+        key: "rep-veh-history",
+        label: "Vehicle Log History",
+        textLabel: "Vehicle Log History",
+        href: "/vehicle-history",
+      },
+      {
+        key: "rep-gps",
+        label: "GPS Report",
+        textLabel: "GPS Report",
+        href: "/GPS-report",
+      },
+      {
+        key: "rep-trip",
+        label: "Trip Report",
+        textLabel: "Trip Report",
+        href: "/trip-report",
+      },
+      {
+        key: "rep-vo-driver",
+        label: "Driver Report",
+        textLabel: "Driver Report",
+        href: "/driver-reports",
+      }
     );
   }
   if (can("report:list_all")) {
@@ -456,9 +622,15 @@ function buildSidebarMenu(
       {
         key: "rep-checklist",
         label: "Vehicle Checklist",
+        textLabel: "Vehicle Checklist",
         href: "/vehicle-Checklist-report",
       },
-      { key: "rep-user-log", label: "User Log Report", href: "/user-log-report" }
+      {
+        key: "rep-user-log",
+        label: "User Log Report",
+        textLabel: "User Log Report",
+        href: "/user-log-report",
+      }
     );
   }
   if (
@@ -468,6 +640,7 @@ function buildSidebarMenu(
     reportChildren.push({
       key: "rep-ship-track",
       label: "Shipment Tracking Report",
+      textLabel: "Shipment Tracking Report",
       href: "/shipment-tracking-report",
     });
   }
@@ -478,6 +651,7 @@ function buildSidebarMenu(
     reportChildren.push({
       key: "rep-ship-cal",
       label: "Shipment Calendar Report",
+      textLabel: "Shipment Calendar Report",
       href: "/shipment-calender",
     });
   }
@@ -488,6 +662,7 @@ function buildSidebarMenu(
     reportChildren.push({
       key: "rep-ship-dispatch",
       label: "Shipment Dispatch Report",
+      textLabel: "Shipment Dispatch Report",
       href: "/shipment-dispatch",
     });
   }
@@ -495,18 +670,21 @@ function buildSidebarMenu(
     reportChildren.push({
       key: "rep-tqms-sync",
       label: "LODBOD TQMS Sync",
+      textLabel: "LODBOD TQMS Sync",
       href: "/server-logs-report",
     });
     if (isPlatformAdmin(profile)) {
       reportChildren.push({
         key: "rep-blocked",
         label: "Blocked User",
+        textLabel: "Blocked User",
         href: "/blocked-user-report",
       });
     }
     reportChildren.push({
       key: "rep-payment",
       label: "Payment Report",
+      textLabel: "Payment Report",
       href: "/payment-report",
     });
   }
@@ -514,7 +692,16 @@ function buildSidebarMenu(
     reportChildren.push({
       key: "rep-commission",
       label: "Payment Commission Report",
+      textLabel: "Payment Commission Report",
       href: "/payment-commission-report",
+    });
+  }
+  if (can(["audit_report:list_all", "report:list_all"]) && roleCode !== "VEHICLE_OWNER" && roleCode !== "SHIPPER" && !roleCode.startsWith("STAFF_")) {
+    reportChildren.push({
+      key: "rep-audit",
+      label: "Audit Report",
+      textLabel: "Audit Report",
+      href: "/audit-log-report",
     });
   }
   if (
@@ -525,6 +712,7 @@ function buildSidebarMenu(
     reportChildren.push({
       key: "rep-points",
       label: "Point Transaction Report",
+      textLabel: "Point Transaction Report",
       href: "/point-report",
     });
   }
@@ -533,6 +721,7 @@ function buildSidebarMenu(
     topItems.push({
       key: "reports-group",
       label: "Reports",
+      textLabel: "Reports",
       icon: <FileTextOutlined />,
       children: reportChildren,
     });
@@ -542,6 +731,7 @@ function buildSidebarMenu(
     {
       key: "notifications",
       icon: <BellOutlined />,
+      textLabel: "Notification",
       label: (
         <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
           <span>Notification</span>
@@ -561,6 +751,7 @@ function buildSidebarMenu(
     bottomItems.push({
       key: "my-profile",
       label: "My Profile",
+      textLabel: "My Profile",
       icon: <UserOutlined />,
       href: "/user-profile",
     });
@@ -570,6 +761,7 @@ function buildSidebarMenu(
     bottomItems.push({
       key: "settings",
       label: "Settings",
+      textLabel: "Settings",
       icon: <SettingOutlined />,
       href: "/settings?tab=password",
     });
@@ -599,12 +791,12 @@ function findActiveKey(
   items: MenuItemDef[],
   pathname: string,
   parents: string[] = []
-): { key: string; parents: string[] } | null {
+): { key: string; parents: string[]; label: string } | null {
   for (const item of items) {
     if (item.href) {
       const cleanHref = item.href.split("?")[0];
       if (cleanHref === pathname || (cleanHref !== "/" && pathname.startsWith(`${cleanHref}/`))) {
-        return { key: item.key, parents };
+        return { key: item.key, parents, label: item.textLabel };
       }
     }
     if (item.children) {
@@ -673,7 +865,7 @@ function AppShellInner({
   const hrefMap = useMemo(() => buildHrefLookup(allItems), [allItems]);
 
   const activeMatch = useMemo(
-    () => findActiveKey(allItems, pathname) ?? { key: "dashboard", parents: [] },
+    () => findActiveKey(allItems, pathname) ?? { key: "dashboard", parents: [], label: "Dashboards" },
     [allItems, pathname]
   );
 
@@ -710,7 +902,10 @@ function AppShellInner({
             body: String(obj.body ?? obj.message ?? ""),
             type: (String(obj.type ?? "other").toLowerCase() as NotificationDto["type"]),
             isRead: Boolean(obj.isRead ?? obj.is_read ?? obj.seen ?? false),
-            linkUrl: typeof (obj.linkUrl ?? obj.link_url) === "string" ? String(obj.linkUrl ?? obj.link_url) : undefined,
+            linkUrl:
+              typeof (obj.linkUrl ?? obj.link_url) === "string"
+                ? String(obj.linkUrl ?? obj.link_url)
+                : undefined,
             createdAt: String(obj.createdAt ?? obj.created_at ?? new Date().toISOString()),
           };
         });
@@ -765,6 +960,8 @@ function AppShellInner({
   };
 
   const user = initialBootstrap.userProfile.user;
+  const roleCode = getPrimaryRoleCode(initialBootstrap.userProfile) ?? "";
+  const canUpdateProfile = hasPermission(initialBootstrap.userProfile, "profile:update");
   const displayName =
     user.company?.companyName ||
     [user.firstName, user.middleName, user.lastName].filter(Boolean).join(" ");
@@ -774,6 +971,37 @@ function AppShellInner({
     pathname === "/additional-information" ||
     pathname === "/additional-information-vehicle-owner";
   const showSidebar = !slots.hideSidebar && !hideSidebarByRoute;
+
+  const profileMenuItems: MenuProps["items"] = [
+    ...(roleCode !== "SUPER_ADMIN"
+      ? [
+          {
+            key: "profile",
+            icon: <UserOutlined />,
+            label: "My Profile",
+            onClick: () => router.push("/user-profile"),
+          },
+        ]
+      : []),
+    ...(canUpdateProfile
+      ? [
+          {
+            key: "settings",
+            icon: <SettingOutlined />,
+            label: "Settings",
+            onClick: () => router.push("/settings?tab=password"),
+          },
+        ]
+      : []),
+    { type: "divider" as const },
+    {
+      key: "logout",
+      icon: <LogoutOutlined />,
+      danger: true,
+      label: loggingOut ? "Signing Out..." : "Sign Out",
+      onClick: () => void handleLogout(),
+    },
+  ];
 
   const sidebarContent = (
     <div
@@ -786,42 +1014,41 @@ function AppShellInner({
     >
       <div
         style={{
-          padding: "20px 20px 12px",
+          height: 64,
+          padding: collapsed && !isMobile ? "0 16px" : "0 18px",
           display: "flex",
           alignItems: "center",
-          justifyContent: "space-between",
+          justifyContent: collapsed && !isMobile ? "center" : "space-between",
           borderBottom: `1px solid ${color.BORDER_GREY}`,
+          flexShrink: 0,
         }}
       >
         <div
           style={{ cursor: "pointer", display: "flex", alignItems: "center", gap: 8 }}
-          onClick={() => router.push("/")}
+          onClick={() => {
+            setMobileDrawerOpen(false);
+            router.push("/");
+          }}
         >
           <img
             src="/images/lodbodlogo.png"
             alt="LODBOD"
-            style={{ width: collapsed && !isMobile ? 36 : 120, height: "auto", objectFit: "contain" }}
+            style={{ width: collapsed && !isMobile ? 34 : 114, height: "auto", objectFit: "contain" }}
           />
         </div>
-        {isMobile ? (
+        {isMobile && (
           <Button
             type="text"
             icon={<CloseOutlined />}
             onClick={() => setMobileDrawerOpen(false)}
             aria-label="Close navigation menu"
           />
-        ) : (
-          <Button
-            type="text"
-            icon={collapsed ? <MenuOutlined /> : <CloseOutlined />}
-            onClick={() => setCollapsed((c) => !c)}
-            aria-label="Toggle sidebar"
-          />
         )}
       </div>
 
-      <div style={{ flex: 1, overflowY: "auto", padding: "8px 0" }}>
+      <div style={{ flex: 1, overflowY: "auto", padding: "10px 0" }}>
         <Menu
+          className="lodbod-sidebar-menu"
           mode="inline"
           selectedKeys={[activeMatch.key]}
           openKeys={effectiveOpenKeys}
@@ -831,13 +1058,14 @@ function AppShellInner({
           style={{
             borderInlineEnd: "none",
             fontSize: typography.fontSizes.sm,
-            fontWeight: typography.fontWeights.semibold,
+            fontWeight: typography.fontWeights.medium,
           }}
         />
       </div>
 
-      <div style={{ borderTop: `1px solid ${color.BORDER_GREY}`, paddingTop: 6 }}>
+      <div style={{ borderTop: `1px solid ${color.BORDER_GREY}`, paddingTop: 6, flexShrink: 0 }}>
         <Menu
+          className="lodbod-sidebar-menu"
           mode="inline"
           selectedKeys={[activeMatch.key]}
           onClick={handleMenuClick}
@@ -845,22 +1073,24 @@ function AppShellInner({
           style={{
             borderInlineEnd: "none",
             fontSize: typography.fontSizes.sm,
-            fontWeight: typography.fontWeights.semibold,
+            fontWeight: typography.fontWeights.medium,
           }}
         />
         <div
           style={{
             borderTop: `1px solid ${color.HR_GREY}`,
-            padding: "12px 16px",
+            padding: "12px 14px",
             display: "flex",
             alignItems: "center",
-            justifyContent: "space-between",
+            justifyContent: collapsed && !isMobile ? "center" : "space-between",
             gap: 8,
+            backgroundColor: "#FAFAFA",
           }}
         >
           {(!collapsed || isMobile) && (
             <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
               <Avatar
+                size={34}
                 style={{ backgroundColor: color.PRIMARY, flexShrink: 0 }}
                 icon={<UserOutlined />}
               />
@@ -876,9 +1106,6 @@ function AppShellInner({
                   }}
                 >
                   {displayName}
-                </div>
-                <div style={{ fontSize: 11, fontWeight: 700, color: color.PRIMARY }}>
-                  {roleName}
                 </div>
                 <div
                   style={{
@@ -922,8 +1149,8 @@ function AppShellInner({
             trigger={null}
             collapsible
             collapsed={collapsed}
-            width={290}
-            collapsedWidth={80}
+            width={264}
+            collapsedWidth={76}
             style={{
               backgroundColor: color.WHITE,
               borderRight: `1px solid ${color.BORDER_GREY}`,
@@ -931,7 +1158,8 @@ function AppShellInner({
               top: 0,
               height: "100vh",
               overflow: "hidden",
-              zIndex: 10,
+              zIndex: 20,
+              boxShadow: "1px 0 0 rgba(16, 24, 40, 0.02)",
             }}
           >
             {sidebarContent}
@@ -944,49 +1172,129 @@ function AppShellInner({
             open={mobileDrawerOpen}
             onClose={() => setMobileDrawerOpen(false)}
             closable={false}
-            width={300}
+            width={280}
             styles={{ body: { padding: 0 } }}
           >
             {sidebarContent}
           </Drawer>
         )}
 
-        <Layout style={{ flex: 1, background: color.LIGHT }}>
-          {showSidebar && isMobile && (
-            <div
+        <Layout style={{ flex: 1, background: color.LIGHT, minWidth: 0 }}>
+          {showSidebar && (
+            <header
               style={{
+                height: 64,
+                position: "sticky",
+                top: 0,
+                zIndex: 15,
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "space-between",
-                padding: "12px 16px",
-                background: color.WHITE,
+                padding: isMobile ? "0 16px" : "0 24px",
+                background: "rgba(255, 255, 255, 0.92)",
+                backdropFilter: "blur(8px)",
+                WebkitBackdropFilter: "blur(8px)",
                 borderBottom: `1px solid ${color.BORDER_GREY}`,
               }}
             >
-              <Space>
-                <Button
-                  type="text"
-                  icon={<MenuOutlined />}
-                  onClick={() => setMobileDrawerOpen(true)}
-                  aria-label="Open menu"
-                />
-                <img src="/images/lodbodlogo.png" alt="LODBOD" style={{ width: 96 }} />
+              <Space size={12} align="center">
+                {isMobile ? (
+                  <>
+                    <Button
+                      type="text"
+                      icon={<MenuOutlined />}
+                      onClick={() => setMobileDrawerOpen(true)}
+                      aria-label="Open menu"
+                    />
+                    <img src="/images/lodbodlogo.png" alt="LODBOD" style={{ width: 92 }} />
+                  </>
+                ) : (
+                  <>
+                    <Button
+                      type="text"
+                      icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
+                      onClick={() => setCollapsed((c) => !c)}
+                      aria-label="Toggle sidebar"
+                    />
+                    <Typography.Text
+                      style={{
+                        fontSize: 13,
+                        fontWeight: 600,
+                        color: color.TEXT,
+                      }}
+                    >
+                      {activeMatch.label}
+                    </Typography.Text>
+                  </>
+                )}
               </Space>
-              <Badge count={unreadNotifications} size="small">
-                <Button
-                  type="text"
-                  icon={<BellOutlined />}
-                  onClick={() => void openNotificationsDrawer()}
-                  aria-label="Open notifications"
-                />
-              </Badge>
-            </div>
+
+              <Space size={12} align="center">
+                <Badge count={unreadNotifications} size="small" offset={[-2, 4]}>
+                  <Button
+                    type="text"
+                    icon={<BellOutlined style={{ fontSize: 17 }} />}
+                    onClick={() => void openNotificationsDrawer()}
+                    aria-label="Open notifications"
+                    style={{
+                      borderRadius: 8,
+                      color: color.TEXT,
+                    }}
+                  />
+                </Badge>
+
+                <Dropdown menu={{ items: profileMenuItems }} trigger={["click"]} placement="bottomRight">
+                  <button
+                    type="button"
+                    aria-label="Account menu"
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 10,
+                      padding: "4px 10px 4px 6px",
+                      borderRadius: 999,
+                      border: `1px solid ${color.BORDER_GREY}`,
+                      background: color.WHITE,
+                      cursor: "pointer",
+                      boxShadow: elevation.CARD_SHADOW,
+                    }}
+                  >
+                    <Avatar
+                      size={28}
+                      style={{ backgroundColor: color.PRIMARY, fontSize: 12, fontWeight: 700 }}
+                      icon={<UserOutlined />}
+                    />
+                    {!isMobile && (
+                      <div style={{ textAlign: "left", lineHeight: 1.2 }}>
+                        <div
+                          style={{
+                            fontSize: 12,
+                            fontWeight: 600,
+                            color: color.TEXT_COLOR,
+                            maxWidth: 150,
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          {displayName}
+                        </div>
+                        <div style={{ fontSize: 10, fontWeight: 700, color: color.PRIMARY }}>
+                          {roleName}
+                        </div>
+                      </div>
+                    )}
+                    <DownOutlined style={{ fontSize: 10, color: color.CONTENT }} />
+                  </button>
+                </Dropdown>
+              </Space>
+            </header>
           )}
 
           <Content
             id="main-content"
             style={{
-              padding: "20px 24px",
+              padding: isMobile ? "16px" : "22px 24px",
               flex: 1,
               minWidth: 0,
             }}
@@ -1019,10 +1327,11 @@ function AppShellInner({
               onClick={() => void handleMarkSeen(item.notificationId, item.linkUrl)}
               style={{
                 cursor: "pointer",
-                backgroundColor: item.isRead ? "transparent" : "#FFF7F3",
+                backgroundColor: item.isRead ? "transparent" : color.PRIMARY_SOFT,
                 padding: "12px",
                 borderRadius: 8,
                 marginBottom: 8,
+                border: `1px solid ${item.isRead ? "transparent" : "rgba(243, 120, 71, 0.2)"}`,
               }}
             >
               <List.Item.Meta

@@ -1,25 +1,14 @@
 "use client";
 
-import React, { useState } from "react";
-import {
-  SaveOutlined } from "@ant-design/icons";
-import { Button,
-  Card,
-  Col,
-  Form,
-  Input,
-  InputNumber,
-  Row,
-  Select,
-  Space,
-} from "antd";
-import dayjs from "dayjs";
+import React, { useEffect, useState } from "react";
+import { SaveOutlined } from "@ant-design/icons";
+import { Button, Card, Form, Space, Spin } from "antd";
 import { useRouter } from "next/navigation";
-import NepaliDateInput from "@/features/shared/components/NepaliDateInput";
+import { appMessage as message } from "@/core/theme/feedback";
 import PageHeader from "@/features/shared/components/PageHeader";
 import { bffProxy } from "@/features/shared/utils/bffClient";
+import { unwrapList } from "@/features/users-roles/utils";
 import RichTextEditor from "./RichTextEditor";
-import { appMessage as message } from "@/core/theme/feedback";
 
 const CONTRACT_TAGS = [
   "shipper_name",
@@ -32,39 +21,74 @@ const CONTRACT_TAGS = [
   "contract_end_date",
 ];
 
-function normalizeContractType(
-  rawType: string
-): "SHIPPER" | "VEHICLE_OWNER" | "FIXED_VEHICLE" | "VARIABLE_VEHICLE" {
-  const upper = rawType.toUpperCase().replace(/-/g, "_");
-  if (upper.includes("OWNER")) return "VEHICLE_OWNER";
-  if (upper.includes("FIXED")) return "FIXED_VEHICLE";
-  if (upper.includes("VARIABLE")) return "VARIABLE_VEHICLE";
-  return "SHIPPER";
+function normalizeSlug(rawType: string): "shipper" | "vehicle-owner" {
+  return rawType.toLowerCase().includes("owner") ? "vehicle-owner" : "shipper";
 }
 
 export function ContractFormView({ type }: { type: string }) {
   const router = useRouter();
   const [form] = Form.useForm();
-  const normalizedType = normalizeContractType(type);
+  const contractType = normalizeSlug(type);
 
-  const [startDate, setStartDate] = useState<string | null>(dayjs().format("YYYY-MM-DD"));
-  const [endDate, setEndDate] = useState<string | null>(
-    dayjs().add(1, "year").format("YYYY-MM-DD")
-  );
-  const [template, setTemplate] = useState<string>(
-    `<h3>LODBOD ${normalizedType.replace(/_/g, " ")} Agreement</h3><p>Entered between {{shipper_name}} and {{vehicle_owner_name}} effective {{contract_start_date}} through {{contract_end_date}}.</p>`
-  );
+  const [loading, setLoading] = useState(true);
+  const [existingId, setExistingId] = useState<number | undefined>(undefined);
+  const [template, setTemplate] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
 
-  const handleSubmit = async (values: {
-    partyName: string;
-    totalVehicles?: number;
-    rateAmount?: number;
-    rateUnit?: string;
-    notes?: string;
-  }) => {
-    if (!startDate || !endDate) {
-      message.error("Start and End dates are required.");
+  useEffect(() => {
+    let active = true;
+    const wantedType = contractType === "vehicle-owner" ? "VEHICLE_OWNER" : "SHIPPER";
+    bffProxy<unknown>("order/contract", { query: { type: contractType } })
+      .then((res) => {
+        if (!active) return;
+        if (!res.success) {
+          message.error(res.error?.message ?? "Failed to load contract template.");
+          return;
+        }
+        if (!res.data) return;
+        const list = unwrapList<Record<string, unknown>>(res.data, [
+          "items",
+          "contracts",
+          "data",
+        ]);
+        const typedFromList =
+          list.find((c) => {
+            const ct = String(c.contractType ?? c.type ?? "")
+              .toUpperCase()
+              .replace(/-/g, "_");
+            return ct === wantedType;
+          }) ?? null;
+
+        const singleObj =
+          !typedFromList && !Array.isArray(res.data) && typeof res.data === "object"
+            ? (() => {
+                const o = res.data as Record<string, unknown>;
+                const ct = String(o.contractType ?? o.type ?? "")
+                  .toUpperCase()
+                  .replace(/-/g, "_");
+                return !ct || ct === wantedType ? o : null;
+              })()
+            : null;
+
+        const matched = typedFromList ?? singleObj;
+        if (matched) {
+          if (matched.contractId) setExistingId(Number(matched.contractId));
+          const tpl = typeof matched.template === "string" ? matched.template : "";
+          setTemplate(tpl);
+          form.setFieldsValue({ template: tpl });
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [contractType, form]);
+
+  const handleSubmit = async () => {
+    if (!template || template.replace(/<[^>]*>/g, "").trim().length === 0) {
+      message.error("Please input contract content.");
       return;
     }
     setSubmitting(true);
@@ -72,22 +96,17 @@ export function ContractFormView({ type }: { type: string }) {
       const res = await bffProxy("order/contract", {
         method: "POST",
         body: {
-          contractType: normalizedType,
-          partyName: values.partyName,
-          startDate,
-          endDate,
-          totalVehicles: values.totalVehicles,
-          rateAmount: values.rateAmount,
-          rateUnit: values.rateUnit,
-          notes: values.notes,
+          ...(existingId ? { contractId: existingId } : {}),
+          type: contractType,
+          contractType: contractType === "vehicle-owner" ? "VEHICLE_OWNER" : "SHIPPER",
           template,
         },
       });
       if (res.success) {
-        message.success("Contract generated successfully.");
+        message.success("Contract Updated");
         router.push("/contract");
       } else {
-        message.error(res.error?.message ?? "Failed to generate contract.");
+        message.error(res.error?.message ?? "Unable to update contract, Please try again!");
       }
     } finally {
       setSubmitting(false);
@@ -97,97 +116,46 @@ export function ContractFormView({ type }: { type: string }) {
   return (
     <div>
       <PageHeader
-        title={`Generate ${normalizedType.replace(/_/g, " ")} Contract`}
-        subtitle="Configure contracting party terms, dates, rate schedule, and legal clauses."
+        title={`Customize ${contractType === "vehicle-owner" ? "Vehicle Owner" : "Shipper"} Contract`}
+        subtitle="Edit contract terms and insert dynamic party and validity tags."
         backHref="/contract"
         breadcrumbs={[
-          { title: "Contracts", href: "/contract" },
-          { title: "Generate Contract" },
+          { title: "Contract", href: "/contract" },
+          { title: "Customize Contract" },
         ]}
       />
 
-      <Card style={{ borderRadius: 10 }}>
-        <Form
-          form={form}
-          layout="vertical"
-          onFinish={handleSubmit}
-          initialValues={{ rateUnit: "Per Trip", totalVehicles: 2, rateAmount: 65000 }}
-        >
-          <Row gutter={16}>
-            <Col xs={24} md={12}>
-              <Form.Item
-                name="partyName"
-                label="Contracting Party Name"
-                rules={[{ required: true, message: "Party name is required" }]}
-              >
-                <Input placeholder="e.g., Himalayan Cement & Steel Distributors" />
-              </Form.Item>
-            </Col>
-            <Col xs={12} md={6}>
-              <Form.Item name="rateAmount" label="Contract Rate (NPR)">
-                <InputNumber style={{ width: "100%" }} min={0} step={500} />
-              </Form.Item>
-            </Col>
-            <Col xs={12} md={6}>
-              <Form.Item name="rateUnit" label="Rate Unit">
-                <Select
-                  options={[
-                    { value: "Per Trip", label: "Per Trip" },
-                    { value: "Monthly", label: "Monthly" },
-                    { value: "Per Km", label: "Per Km" },
-                    { value: "Per Ton", label: "Per Ton" },
-                  ]}
-                />
-              </Form.Item>
-            </Col>
-          </Row>
+      <Spin spinning={loading}>
+        <Card style={{ borderRadius: 10 }}>
+          <Form form={form} layout="vertical" onFinish={handleSubmit}>
+            <Form.Item label="Customize Contract" required>
+              <RichTextEditor
+                value={template}
+                onChange={(html) => {
+                  setTemplate(html);
+                  form.setFieldValue("template", html);
+                }}
+                tags={CONTRACT_TAGS}
+                height={380}
+              />
+            </Form.Item>
 
-          <Row gutter={16}>
-            <Col xs={24} md={8}>
-              <Form.Item label="Contract Start Date (AD/BS)" required>
-                <NepaliDateInput value={startDate} onChange={(ad) => setStartDate(ad)} />
-              </Form.Item>
-            </Col>
-            <Col xs={24} md={8}>
-              <Form.Item label="Contract End Date (AD/BS)" required>
-                <NepaliDateInput value={endDate} onChange={(ad) => setEndDate(ad)} />
-              </Form.Item>
-            </Col>
-            <Col xs={24} md={8}>
-              <Form.Item name="totalVehicles" label="Allocated Vehicles">
-                <InputNumber style={{ width: "100%" }} min={1} />
-              </Form.Item>
-            </Col>
-          </Row>
-
-          <Form.Item name="notes" label="Notes">
-            <Input placeholder="Corridor or SLA notes..." />
-          </Form.Item>
-
-          <Form.Item label="Contract Template" required>
-            <RichTextEditor
-              value={template}
-              onChange={setTemplate}
-              tags={CONTRACT_TAGS}
-              height={320}
-            />
-          </Form.Item>
-
-          <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 16 }}>
-            <Space>
-              <Button onClick={() => router.push("/contract")}>Cancel</Button>
-              <Button
-                type="primary"
-                htmlType="submit"
-                icon={<SaveOutlined />}
-                loading={submitting}
-              >
-                Save Contract
-              </Button>
-            </Space>
-          </div>
-        </Form>
-      </Card>
+            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 16 }}>
+              <Space>
+                <Button onClick={() => router.push("/contract")}>Cancel</Button>
+                <Button
+                  type="primary"
+                  htmlType="submit"
+                  icon={<SaveOutlined />}
+                  loading={submitting}
+                >
+                  Save
+                </Button>
+              </Space>
+            </div>
+          </Form>
+        </Card>
+      </Spin>
     </div>
   );
 }

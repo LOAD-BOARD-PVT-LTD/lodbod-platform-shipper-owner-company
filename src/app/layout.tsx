@@ -1,8 +1,14 @@
 import React, { Suspense } from "react";
 import type { Metadata } from "next";
-import { Inter } from "next/font/google";
+import { Inter, Plus_Jakarta_Sans } from "next/font/google";
 import ThemeRegistry from "@/core/theme/ThemeRegistry";
 import "./globals.css";
+
+const plusJakarta = Plus_Jakarta_Sans({
+  subsets: ["latin"],
+  variable: "--font-jakarta",
+  display: "swap",
+});
 
 const inter = Inter({
   subsets: ["latin"],
@@ -24,9 +30,9 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={inter.variable}>
+    <html lang="en" className={`${plusJakarta.variable} ${inter.variable}`}>
       <body>
-        <Suspense fallback={<div style={{ minHeight: "100vh", background: "#f7f8f9" }} />}>
+        <Suspense fallback={<div style={{ minHeight: "100vh", background: "#F8FAFC" }} />}>
           <ThemeRegistry>{children}</ThemeRegistry>
         </Suspense>
       </body>

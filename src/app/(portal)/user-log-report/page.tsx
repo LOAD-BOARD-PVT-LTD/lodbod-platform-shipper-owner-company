@@ -1,5 +1,5 @@
-import StandardReportView from "@/features/reports/StandardReportView";
+import UserLogReportView from "@/features/reports/UserLogReportView";
 
 export default function UserLogReportPage() {
-  return <StandardReportView kind="user-log-report" />;
+  return <UserLogReportView />;
 }

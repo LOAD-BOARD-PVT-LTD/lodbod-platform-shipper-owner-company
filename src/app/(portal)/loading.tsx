@@ -3,12 +3,12 @@ import { Skeleton } from "antd";
 
 export default function PortalLoading() {
   return (
-    <div style={{ display: "flex", minHeight: "100vh", background: "#f7f8f9" }}>
+    <div style={{ display: "flex", minHeight: "100vh", background: "#F8FAFC" }}>
       <div
         style={{
-          width: 280,
-          background: "#ffffff",
-          borderRight: "1px solid #e4e4e4",
+          width: 264,
+          background: "#FFFFFF",
+          borderRight: "1px solid #EAECF0",
           padding: 20,
         }}
       >

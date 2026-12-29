@@ -39,15 +39,32 @@ export function ConfirmModal({
       okButtonProps={{ danger }}
       centered
       title={
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <ExclamationCircleOutlined
-            style={{ color: danger ? color.DANGER : color.WARNING, fontSize: 18 }}
-          />
-          <span>{title}</span>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <span
+            style={{
+              width: 32,
+              height: 32,
+              borderRadius: "50%",
+              backgroundColor: danger ? "#FEF3F2" : "#FFFAEB",
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              flexShrink: 0,
+            }}
+          >
+            <ExclamationCircleOutlined
+              style={{ color: danger ? color.DANGER : color.WARNING, fontSize: 17 }}
+            />
+          </span>
+          <span style={{ color: color.TEXT_COLOR, fontWeight: 600 }}>{title}</span>
         </div>
       }
     >
-      {description && <div style={{ marginTop: 8, color: color.TEXT }}>{description}</div>}
+      {description && (
+        <div style={{ marginTop: 10, paddingLeft: 42, color: color.TEXT, lineHeight: 1.5 }}>
+          {description}
+        </div>
+      )}
     </Modal>
   );
 }

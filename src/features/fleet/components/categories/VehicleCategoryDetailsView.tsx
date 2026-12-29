@@ -9,6 +9,7 @@ import { color } from "@/core/theme/tokens";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
 import { fleetApi } from "../../api/fleetApi";
+import { normalizeVehicleCategory } from "../../api/fleetNormalizers";
 import { formatDualDate } from "../../utils/plateNumber";
 
 export function VehicleCategoryDetailsView({ categoryId }: { categoryId: string }) {
@@ -22,7 +23,7 @@ export function VehicleCategoryDetailsView({ categoryId }: { categoryId: string 
       try {
         const res = await fleetApi.getVehicleCategory(categoryId);
         if (active && res.success && res.data) {
-          setCategory(res.data);
+          setCategory(normalizeVehicleCategory(res.data));
         }
       } finally {
         if (active) setLoading(false);
@@ -41,7 +42,7 @@ export function VehicleCategoryDetailsView({ categoryId }: { categoryId: string 
         backHref="/vehicle-category"
         breadcrumbs={[
           { title: "Dashboard", href: "/" },
-          { title: "Vehicle Categories", href: "/vehicle-category" },
+          { title: "Vehicle Category", href: "/vehicle-category" },
           { title: category?.name || categoryId },
         ]}
         extra={
@@ -61,7 +62,7 @@ export function VehicleCategoryDetailsView({ categoryId }: { categoryId: string 
 
       <Card
         loading={loading}
-        style={{ maxWidth: 760, borderRadius: 10, borderColor: color.BORDER_GREY }}
+        style={{ maxWidth: 760, borderRadius: 12, borderColor: color.BORDER_GREY }}
       >
         {!category ? (
           <Empty description="Vehicle category not found" />
@@ -70,7 +71,7 @@ export function VehicleCategoryDetailsView({ categoryId }: { categoryId: string 
             <Descriptions.Item label="Category ID">
               #{category.vehicleCategoryId}
             </Descriptions.Item>
-            <Descriptions.Item label="Name">
+            <Descriptions.Item label="Category Name">
               <Typography.Text strong>{category.name}</Typography.Text>
             </Descriptions.Item>
             <Descriptions.Item label="Description">

@@ -4,62 +4,72 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   DeleteOutlined,
   EditOutlined,
-  EyeOutlined,
-  PlusOutlined } from "@ant-design/icons";
-import { Button,
-  Space,
-  Typography,
-} from "antd";
+  PlusOutlined,
+} from "@ant-design/icons";
+import { Button, Form, Input, Space, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { hasPermission } from "@/core/auth/rbac";
 import type { VehicleCategory } from "@/core/contracts/domain";
-import { color } from "@/core/theme/tokens";
+import { useAppStore } from "@/core/store/useAppStore";
+import { appMessage as message } from "@/core/theme/feedback";
 import ConfirmModal from "@/features/shared/components/ConfirmModal";
 import DataTable from "@/features/shared/components/DataTable";
+import FilterDrawer from "@/features/shared/components/FilterDrawer";
 import PageHeader from "@/features/shared/components/PageHeader";
-import StatusTag from "@/features/shared/components/StatusTag";
 import { unwrapList } from "@/features/users-roles/utils";
 import { fleetApi } from "../../api/fleetApi";
 import { normalizeVehicleCategory } from "../../api/fleetNormalizers";
-import { formatDualDate } from "../../utils/plateNumber";
-import { appMessage as message } from "@/core/theme/feedback";
 
 export function VehicleCategoryListView() {
   const router = useRouter();
+  const userProfile = useAppStore((s) => s.userProfile);
   const [categories, setCategories] = useState<VehicleCategory[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [draftName, setDraftName] = useState("");
+  const [appliedName, setAppliedName] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<VehicleCategory | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  const canCreate =
+    Boolean(userProfile) && hasPermission(userProfile, "vehicle_category:create");
+  const canUpdate =
+    Boolean(userProfile) && hasPermission(userProfile, "vehicle_category:update");
+  const canDelete =
+    Boolean(userProfile) && hasPermission(userProfile, "vehicle_category:delete");
+
+  const fetchCategories = useCallback(async () => {
+    const res = await fleetApi.listVehicleCategories({ page: 1, limit: 100 });
+    if (res.success && res.data) {
+      return unwrapList<unknown>(res.data, [
+        "items",
+        "vehicleCategories",
+        "categories",
+        "data",
+      ]).map(normalizeVehicleCategory);
+    }
+    return null;
+  }, []);
 
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fleetApi.listVehicleCategories({ page: 1, limit: 100 });
-      if (res.success && res.data) {
-        setCategories(
-          unwrapList<unknown>(res.data, ["items", "categories", "data"]).map(
-            normalizeVehicleCategory
-          )
-        );
-      }
+      const list = await fetchCategories();
+      if (list) setCategories(list);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [fetchCategories]);
 
   useEffect(() => {
     let active = true;
     (async () => {
       try {
-        const res = await fleetApi.listVehicleCategories({ page: 1, limit: 100 });
-        if (active && res.success && res.data) {
-          setCategories(
-            unwrapList<unknown>(res.data, ["items", "categories", "data"]).map(
-              normalizeVehicleCategory
-            )
-          );
-        }
+        const list = await fetchCategories();
+        if (active && list) setCategories(list);
       } finally {
         if (active) setLoading(false);
       }
@@ -67,17 +77,20 @@ export function VehicleCategoryListView() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [fetchCategories]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return categories;
-    return categories.filter(
-      (c) =>
+    const fn = appliedName.trim().toLowerCase();
+    return categories.filter((c) => {
+      if (fn && !c.name.toLowerCase().includes(fn)) return false;
+      if (!q) return true;
+      return (
         c.name.toLowerCase().includes(q) ||
         (c.description ?? "").toLowerCase().includes(q)
-    );
-  }, [categories, search]);
+      );
+    });
+  }, [categories, search, appliedName]);
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
@@ -85,7 +98,7 @@ export function VehicleCategoryListView() {
     try {
       const res = await fleetApi.deleteVehicleCategory(deleteTarget.vehicleCategoryId);
       if (res.success) {
-        message.success("Vehicle category deleted");
+        message.success("Vehicle category deleted successfully");
         setDeleteTarget(null);
         await loadData();
       } else {
@@ -101,7 +114,11 @@ export function VehicleCategoryListView() {
       title: "Category Name",
       dataIndex: "name",
       key: "name",
-      render: (val: string) => <Typography.Text strong>{val}</Typography.Text>,
+      render: (val: string, r) => (
+        <Link href={`/vehicle-category/details/${r.vehicleCategoryId}`}>
+          <Typography.Text strong>{val}</Typography.Text>
+        </Link>
+      ),
     },
     {
       title: "Description",
@@ -110,49 +127,32 @@ export function VehicleCategoryListView() {
       render: (val?: string) => val || "—",
     },
     {
-      title: "Status",
-      dataIndex: "status",
-      key: "status",
-      render: (val?: string) => <StatusTag status={val || "ACTIVE"} />,
-    },
-    {
-      title: "Created At",
-      dataIndex: "createdAt",
-      key: "createdAt",
-      render: (val?: string) => formatDualDate(val),
-    },
-    {
-      title: "Actions",
+      title: "Action",
       key: "actions",
-      width: 220,
+      width: 180,
       render: (_, r) => (
         <Space size={4}>
-          <Button
-            type="link"
-            size="small"
-            icon={<EyeOutlined />}
-            style={{ color: color.PRIMARY, fontWeight: 600 }}
-            onClick={() => router.push(`/vehicle-category/details/${r.vehicleCategoryId}`)}
-          >
-            View
-          </Button>
-          <Button
-            type="link"
-            size="small"
-            icon={<EditOutlined />}
-            onClick={() => router.push(`/vehicle-category/edit/${r.vehicleCategoryId}`)}
-          >
-            Edit
-          </Button>
-          <Button
-            type="link"
-            size="small"
-            danger
-            icon={<DeleteOutlined />}
-            onClick={() => setDeleteTarget(r)}
-          >
-            Delete
-          </Button>
+          {canUpdate && (
+            <Button
+              type="link"
+              size="small"
+              icon={<EditOutlined />}
+              onClick={() => router.push(`/vehicle-category/edit/${r.vehicleCategoryId}`)}
+            >
+              Edit
+            </Button>
+          )}
+          {canDelete && (
+            <Button
+              type="link"
+              size="small"
+              danger
+              icon={<DeleteOutlined />}
+              onClick={() => setDeleteTarget(r)}
+            >
+              Delete
+            </Button>
+          )}
         </Space>
       ),
     },
@@ -161,17 +161,19 @@ export function VehicleCategoryListView() {
   return (
     <div>
       <PageHeader
-        title="Vehicle Categories"
-        subtitle="Manage commercial truck and carrier categories"
-        breadcrumbs={[{ title: "Dashboard", href: "/" }, { title: "Vehicle Categories" }]}
+        title="Vehicle Category"
+        subtitle="Track, manage and create vehicle category"
+        breadcrumbs={[{ title: "Dashboard", href: "/" }, { title: "Vehicle Category" }]}
         extra={
-          <Button
-            type="primary"
-            icon={<PlusOutlined />}
-            onClick={() => router.push("/vehicle-category/create")}
-          >
-            Create Category
-          </Button>
+          canCreate ? (
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
+              onClick={() => router.push("/vehicle-category/create")}
+            >
+              + Create New Vehicle Category
+            </Button>
+          ) : undefined
         }
       />
 
@@ -183,8 +185,35 @@ export function VehicleCategoryListView() {
         searchValue={search}
         searchPlaceholder="Search categories..."
         onSearchChange={setSearch}
+        onOpenFilter={() => setFilterOpen(true)}
+        activeFilterCount={appliedName ? 1 : 0}
         onRefresh={() => void loadData()}
       />
+
+      <FilterDrawer
+        open={filterOpen}
+        title="Filter Vehicle Category"
+        onClose={() => setFilterOpen(false)}
+        onApply={() => {
+          setAppliedName(draftName);
+          setFilterOpen(false);
+        }}
+        onReset={() => {
+          setDraftName("");
+          setAppliedName("");
+          setFilterOpen(false);
+        }}
+      >
+        <Form layout="vertical">
+          <Form.Item label="Category Name">
+            <Input
+              placeholder="Filter by category name..."
+              value={draftName}
+              onChange={(e) => setDraftName(e.target.value)}
+            />
+          </Form.Item>
+        </Form>
+      </FilterDrawer>
 
       <ConfirmModal
         open={Boolean(deleteTarget)}

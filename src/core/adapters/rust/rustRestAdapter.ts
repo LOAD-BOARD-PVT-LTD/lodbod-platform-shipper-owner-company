@@ -168,6 +168,11 @@ export class RustRestAdapter implements BackendRestAdapter {
 
           if (typeof rawErr === "string" && rawErr.trim()) {
             errMessage = rawErr;
+          } else if (Array.isArray(rawErr)) {
+            const joined = rawErr
+              .filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+              .join(", ");
+            if (joined) errMessage = joined;
           } else if (rawErr && typeof rawErr === "object" && !Array.isArray(rawErr)) {
             const errObj = rawErr as Record<string, unknown>;
             if (res.status < 400 && typeof errObj.code === "string" && errObj.code.trim()) {

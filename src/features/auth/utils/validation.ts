@@ -12,8 +12,84 @@ export function validateUsernameValue(value?: string): string | null {
 export function validateMobileValue(value?: string): string | null {
   const trimmed = (value ?? "").trim().replace(/[\s-]/g, "");
   if (!trimmed) return "Please enter your mobile number.";
-  if (!/^(?:\+?977)?9[678]\d{8}$/.test(trimmed)) {
-    return "Enter a valid 10-digit Nepal mobile number (starting with 96/97/98).";
+  if (!/^(?:\+?977)?9[78]\d{8}$/.test(trimmed)) {
+    return "Enter a valid 10-digit Nepal mobile number (starting with 97 or 98).";
+  }
+  return null;
+}
+
+export function validateAlternativeContactValue(value?: string): string | null {
+  const trimmed = (value ?? "").trim().replace(/[\s-]/g, "");
+  if (!trimmed) return null;
+  const isMobile = /^(?:\+?977)?9[78]\d{8}$/.test(trimmed);
+  const isLandline = /^0\d{8}$/.test(trimmed);
+  if (!isMobile && !isLandline) {
+    return "Enter a valid 10-digit mobile number or 9-digit landline.";
+  }
+  return null;
+}
+
+export function validateEmailValue(value?: string, required = true): string | null {
+  const trimmed = (value ?? "").trim();
+  if (!trimmed) {
+    return required ? "Please input your email address." : null;
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+    return "Enter a valid email address.";
+  }
+  return null;
+}
+
+export function validateFirstNameValue(value?: string): string | null {
+  const trimmed = (value ?? "").trim();
+  if (!trimmed) return "First name is required.";
+  if (trimmed.length < 2 || trimmed.length > 20) {
+    return "First name must be between 2 and 20 characters.";
+  }
+  if (!/^[A-Za-z\u0900-\u097F]+$/.test(trimmed)) {
+    return "First name can only contain letters with no spaces.";
+  }
+  return null;
+}
+
+export function validateMiddleNameValue(value?: string): string | null {
+  const trimmed = (value ?? "").trim();
+  if (!trimmed) return null;
+  if (trimmed.length > 20) {
+    return "Middle name must not exceed 20 characters.";
+  }
+  if (!/^[A-Za-z\u0900-\u097F-]+(?: [A-Za-z\u0900-\u097F-]+)*$/.test(trimmed)) {
+    return "Middle name can only contain letters and single spaces.";
+  }
+  return null;
+}
+
+export function validateLastNameValue(value?: string): string | null {
+  const trimmed = (value ?? "").trim();
+  if (!trimmed) return "Last name is required.";
+  if (trimmed.length < 2 || trimmed.length > 20) {
+    return "Last name must be between 2 and 20 characters.";
+  }
+  if (!/^[A-Za-z\u0900-\u097F]+$/.test(trimmed)) {
+    return "Last name can only contain letters with no spaces.";
+  }
+  return null;
+}
+
+export function validatePanNumberValue(value?: string): string | null {
+  const trimmed = (value ?? "").trim();
+  if (!trimmed) return null;
+  if (!/^\d{9}$/.test(trimmed)) {
+    return "PAN / VAT number must be exactly 9 digits.";
+  }
+  return null;
+}
+
+export function validateCitizenshipNumberValue(value?: string): string | null {
+  const trimmed = (value ?? "").trim();
+  if (!trimmed) return null;
+  if (!/^[0-9]+([-/][0-9]+)*$/.test(trimmed)) {
+    return "Enter a valid citizenship number (e.g. 27-01-75-01923).";
   }
   return null;
 }
@@ -24,6 +100,9 @@ export function validatePasswordStrength(value?: string): string | null {
   if (!/[A-Z]/.test(v)) return "Password must contain at least one uppercase letter.";
   if (!/[a-z]/.test(v)) return "Password must contain at least one lowercase letter.";
   if (!/[0-9]/.test(v)) return "Password must contain at least one number.";
+  if (!/[^A-Za-z0-9]/.test(v)) {
+    return "Password must contain at least one special character.";
+  }
   return null;
 }
 

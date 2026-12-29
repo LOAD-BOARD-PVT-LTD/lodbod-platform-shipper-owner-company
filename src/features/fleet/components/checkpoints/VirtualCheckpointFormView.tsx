@@ -17,11 +17,11 @@ import {
 } from "antd";
 import { useRouter } from "next/navigation";
 import type { GeoCoordinate } from "@/core/contracts/domain";
+import { appMessage as message } from "@/core/theme/feedback";
 import { color } from "@/core/theme/tokens";
 import MapCanvas from "@/features/shared/components/MapCanvas";
 import PageHeader from "@/features/shared/components/PageHeader";
 import { fleetApi } from "../../api/fleetApi";
-import { appMessage as message } from "@/core/theme/feedback";
 
 export function VirtualCheckpointFormView({ checkpointId }: { checkpointId?: string }) {
   const router = useRouter();
@@ -53,12 +53,24 @@ export function VirtualCheckpointFormView({ checkpointId }: { checkpointId?: str
       try {
         const res = await fleetApi.getCheckpoint(checkpointId);
         if (active && res.success && res.data) {
-          form.setFieldsValue(res.data);
-          const geoRes = await fleetApi.reverseGeocodeBatch([
-            { lat: res.data.latitude, lng: res.data.longitude },
-          ]);
-          if (active && geoRes.success && geoRes.data?.[0]?.label) {
-            setResolvedAddress(geoRes.data[0].label);
+          form.setFieldsValue({
+            name: res.data.name,
+            latitude: res.data.latitude,
+            longitude: res.data.longitude,
+            radiusMeters: res.data.radiusMeters,
+            status: res.data.status || "ACTIVE",
+            address: res.data.address,
+          });
+          if (res.data.address) {
+            setResolvedAddress(res.data.address);
+          } else {
+            const geoRes = await fleetApi.reverseGeocodeBatch([
+              { lat: res.data.latitude, lng: res.data.longitude },
+            ]);
+            if (active && geoRes.success && geoRes.data?.[0]?.label) {
+              setResolvedAddress(geoRes.data[0].label);
+              form.setFieldValue("address", geoRes.data[0].label);
+            }
           }
         }
       } finally {
@@ -79,11 +91,13 @@ export function VirtualCheckpointFormView({ checkpointId }: { checkpointId?: str
     const geoRes = await fleetApi.reverseGeocodeBatch([coord]);
     if (geoRes.success && geoRes.data?.[0]?.label) {
       setResolvedAddress(geoRes.data[0].label);
+      form.setFieldValue("address", geoRes.data[0].label);
     }
   };
 
   const handleFinish = async (values: {
     name: string;
+    address?: string;
     latitude: number;
     longitude: number;
     radiusMeters: number;
@@ -91,12 +105,22 @@ export function VirtualCheckpointFormView({ checkpointId }: { checkpointId?: str
   }) => {
     setSubmitting(true);
     try {
+      const payload = {
+        name: values.name,
+        checkPointName: values.name,
+        address: values.address || resolvedAddress || undefined,
+        latitude: values.latitude,
+        longitude: values.longitude,
+        location: { lat: values.latitude, lng: values.longitude },
+        radiusMeters: values.radiusMeters,
+        status: values.status,
+      };
       const res = isEdit
-        ? await fleetApi.updateCheckpoint(checkpointId!, values)
-        : await fleetApi.createCheckpoint(values);
+        ? await fleetApi.updateCheckpoint(checkpointId!, payload)
+        : await fleetApi.createCheckpoint(payload);
       if (res.success) {
         message.success(
-          isEdit ? "Virtual checkpoint updated" : "Virtual checkpoint created"
+          isEdit ? "Virtual Checkpoint Updated" : "Virtual Checkpoint Created"
         );
         router.push("/virtual-checkpoint");
       } else {
@@ -110,95 +134,105 @@ export function VirtualCheckpointFormView({ checkpointId }: { checkpointId?: str
   return (
     <div>
       <PageHeader
-        title={isEdit ? "Edit Virtual Checkpoint" : "Create Virtual Checkpoint"}
-        subtitle="Click anywhere on the Leaflet map to place the geofence center and adjust its radius"
+        title={isEdit ? "Edit Virtual Checkpoint" : "Create New Virtual Checkpoint"}
+        subtitle="Create and manage virtual checkpoints."
         backHref="/virtual-checkpoint"
         breadcrumbs={[
           { title: "Dashboard", href: "/" },
-          { title: "Virtual Checkpoints", href: "/virtual-checkpoint" },
+          { title: "Virtual Checkpoint", href: "/virtual-checkpoint" },
           { title: isEdit ? "Edit" : "Create" },
         ]}
       />
 
       <Row gutter={[16, 16]}>
         <Col xs={24} lg={10}>
-          <Spin spinning={loading}><Card
-            title="Checkpoint Configuration"
-            style={{ borderRadius: 10, borderColor: color.BORDER_GREY }}
-          >
-            <Form form={form} layout="vertical" onFinish={(vals) => void handleFinish(vals)}>
-              <Form.Item
-                name="name"
-                label="Checkpoint Name"
-                rules={[{ required: true, message: "Checkpoint name is required" }]}
-              >
-                <Input placeholder="e.g. Thankot Weighbridge Checkpost" />
-              </Form.Item>
+          <Spin spinning={loading}>
+            <Card
+              title="Virtual Checkpoint Details"
+              style={{ borderRadius: 12, borderColor: color.BORDER_GREY }}
+            >
+              <Form form={form} layout="vertical" onFinish={(vals) => void handleFinish(vals)}>
+                <Form.Item
+                  name="name"
+                  label="Checkpoint Name"
+                  rules={[{ required: true, message: "Please input virtual checkpoint name!" }]}
+                >
+                  <Input placeholder="Checkpoint Name" />
+                </Form.Item>
 
-              <Row gutter={12}>
-                <Col span={12}>
-                  <Form.Item
-                    name="latitude"
-                    label="Latitude"
-                    rules={[{ required: true, message: "Latitude required" }]}
-                  >
-                    <InputNumber style={{ width: "100%" }} step={0.0001} />
-                  </Form.Item>
-                </Col>
-                <Col span={12}>
-                  <Form.Item
-                    name="longitude"
-                    label="Longitude"
-                    rules={[{ required: true, message: "Longitude required" }]}
-                  >
-                    <InputNumber style={{ width: "100%" }} step={0.0001} />
-                  </Form.Item>
-                </Col>
-              </Row>
+                <Form.Item name="address" label="Location">
+                  <Input
+                    placeholder="Click map to resolve location or enter address"
+                    value={resolvedAddress}
+                    onChange={(e) => setResolvedAddress(e.target.value)}
+                  />
+                </Form.Item>
 
-              {resolvedAddress && (
-                <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
-                  Resolved Area: <strong>{resolvedAddress}</strong>
-                </Typography.Paragraph>
-              )}
+                <Row gutter={12}>
+                  <Col span={12}>
+                    <Form.Item
+                      name="latitude"
+                      label="Latitude"
+                      rules={[{ required: true, message: "Latitude required" }]}
+                    >
+                      <InputNumber style={{ width: "100%" }} step={0.0001} />
+                    </Form.Item>
+                  </Col>
+                  <Col span={12}>
+                    <Form.Item
+                      name="longitude"
+                      label="Longitude"
+                      rules={[{ required: true, message: "Longitude required" }]}
+                    >
+                      <InputNumber style={{ width: "100%" }} step={0.0001} />
+                    </Form.Item>
+                  </Col>
+                </Row>
 
-              <Form.Item
-                name="radiusMeters"
-                label={`Geofence Radius (${radiusMeters} meters)`}
-                rules={[{ required: true, message: "Radius is required" }]}
-              >
-                <Slider
-                  min={50}
-                  max={3000}
-                  step={50}
-                  value={radiusMeters}
-                  onChange={(val) => form.setFieldValue("radiusMeters", val)}
-                />
-              </Form.Item>
+                {resolvedAddress && (
+                  <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
+                    Resolved Area: <strong>{resolvedAddress}</strong>
+                  </Typography.Paragraph>
+                )}
 
-              <Form.Item name="status" label="Status">
-                <Select
-                  options={[
-                    { label: "Active", value: "ACTIVE" },
-                    { label: "Inactive", value: "INACTIVE" },
-                  ]}
-                />
-              </Form.Item>
+                <Form.Item
+                  name="radiusMeters"
+                  label={`Geofence Radius (${radiusMeters} meters)`}
+                  rules={[{ required: true, message: "Radius is required" }]}
+                >
+                  <Slider
+                    min={50}
+                    max={3000}
+                    step={50}
+                    value={radiusMeters}
+                    onChange={(val) => form.setFieldValue("radiusMeters", val)}
+                  />
+                </Form.Item>
 
-              <Space style={{ display: "flex", justifyContent: "flex-end" }}>
-                <Button onClick={() => router.push("/virtual-checkpoint")}>Cancel</Button>
-                <Button type="primary" htmlType="submit" loading={submitting}>
-                  {isEdit ? "Update Checkpoint" : "Create Checkpoint"}
-                </Button>
-              </Space>
-            </Form>
-          </Card></Spin>
+                <Form.Item name="status" label="Status">
+                  <Select
+                    options={[
+                      { label: "Active", value: "ACTIVE" },
+                      { label: "Inactive", value: "INACTIVE" },
+                    ]}
+                  />
+                </Form.Item>
+
+                <Space style={{ display: "flex", justifyContent: "flex-end" }}>
+                  <Button onClick={() => router.push("/virtual-checkpoint")}>Cancel</Button>
+                  <Button type="primary" htmlType="submit" loading={submitting}>
+                    {isEdit ? "Update" : "Submit"}
+                  </Button>
+                </Space>
+              </Form>
+            </Card>
+          </Spin>
         </Col>
 
         <Col xs={24} lg={14}>
           <Card
-            title="Interactive Geofence Radius Map (Click to Place Pin)"
-            style={{ borderRadius: 10, borderColor: color.BORDER_GREY }}
+            title="Select on Map (Click to Place Pin)"
+            style={{ borderRadius: 12, borderColor: color.BORDER_GREY }}
           >
             <MapCanvas
               center={{ lat, lng }}

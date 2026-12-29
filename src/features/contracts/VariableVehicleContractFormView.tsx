@@ -15,16 +15,14 @@ import {
   Space,
   Spin,
 } from "antd";
-import dayjs from "dayjs";
 import { useRouter, useSearchParams } from "next/navigation";
-import type { ContractDto, VehicleType } from "@/core/contracts/domain";
-import NepaliDateInput from "@/features/shared/components/NepaliDateInput";
-import PageHeader from "@/features/shared/components/PageHeader";
-import { normalizeVehicleType } from "@/features/fleet/api/fleetNormalizers";
-import { unwrapList } from "@/features/users-roles/utils";
-import { bffFetch, bffProxy } from "@/features/shared/utils/bffClient";
-import RichTextEditor from "./RichTextEditor";
+import type { VehicleType } from "@/core/contracts/domain";
 import { appMessage as message } from "@/core/theme/feedback";
+import { normalizeVehicleType } from "@/features/fleet/api/fleetNormalizers";
+import PageHeader from "@/features/shared/components/PageHeader";
+import { bffFetch, bffProxy } from "@/features/shared/utils/bffClient";
+import { unwrapList } from "@/features/users-roles/utils";
+import RichTextEditor from "./RichTextEditor";
 
 const VARIABLE_TAGS = [
   "vehicle_number",
@@ -48,12 +46,8 @@ export function VariableVehicleContractFormView({ mode }: { mode: "add" | "edit"
   );
   const [missingIdFallback, setMissingIdFallback] = useState(false);
 
-  const [startDate, setStartDate] = useState<string | null>(dayjs().format("YYYY-MM-DD"));
-  const [endDate, setEndDate] = useState<string | null>(
-    dayjs().add(1, "year").format("YYYY-MM-DD")
-  );
   const [template, setTemplate] = useState<string>(
-    "<h3>Variable Vehicle Supply Agreement</h3><p>Vehicle type {{vehicle_type}} allocated under variable demand terms from {{contract_start_date}} to {{contract_end_date}}.</p>"
+    "<h3>Variable Vehicle Supply Agreement</h3><p>Vehicle type {{vehicle_type}} allocated under variable demand terms.</p>"
   );
 
   useEffect(() => {
@@ -61,55 +55,81 @@ export function VariableVehicleContractFormView({ mode }: { mode: "add" | "edit"
     const load = async () => {
       setLoading(true);
       try {
-        const [vtRes, contractsRes] = await Promise.all([
-          bffFetch<VehicleType[]>("reference/vehicle-types"),
+        const [vtProxyRes, vtRefRes, byIdRes, listRes] = await Promise.all([
+          bffProxy<unknown>("order/vehicle-types"),
+          bffFetch<unknown>("reference/vehicle-types"),
+          mode === "edit" && idParam
+            ? bffProxy<unknown>(`order/contract/${idParam}`)
+            : Promise.resolve(null),
           mode === "edit"
-            ? bffProxy<ContractDto[]>("order/contract", { query: { page: 1, limit: 100 } })
+            ? bffProxy<unknown>("order/contract", {
+                query: { type: "variable-vehicle", page: 1, limit: 100 },
+              })
             : Promise.resolve(null),
         ]);
 
         if (!active) return;
 
-        const vtList =
-          vtRes.success && vtRes.data
-            ? unwrapList<unknown>(vtRes.data, ["items", "vehicleTypes", "data"]).map(
-                normalizeVehicleType
-              )
-            : [];
+        const vtSource =
+          vtProxyRes.success && vtProxyRes.data
+            ? vtProxyRes.data
+            : vtRefRes.success && vtRefRes.data
+            ? vtRefRes.data
+            : null;
+        const vtList = vtSource
+          ? unwrapList<unknown>(vtSource, ["vehicleTypes", "items", "data"]).map(
+              normalizeVehicleType
+            )
+          : [];
         if (vtList.length > 0) {
           setVehicleTypes(vtList);
         }
 
-        const contractList =
-          mode === "edit" && contractsRes?.success && contractsRes.data
-            ? unwrapList<ContractDto>(contractsRes.data, ["items", "contracts", "data"])
-            : [];
-        if (mode === "edit" && contractList.length > 0) {
-          const varList = contractList.filter(
-            (c) => c.contractType === "VARIABLE_VEHICLE"
-          );
-          let target: ContractDto | undefined;
-          if (idParam) {
-            target =
-              varList.find((c) => String(c.contractId) === idParam) ??
-              contractList.find((c) => String(c.contractId) === idParam);
-          } else {
-            // Graceful fallback if ?id= is omitted
-            target = varList[0] ?? contractList[0];
-            setMissingIdFallback(true);
+        if (mode === "edit") {
+          let target: Record<string, unknown> | null =
+            byIdRes?.success && byIdRes.data && !Array.isArray(byIdRes.data)
+              ? (() => {
+                  const obj = byIdRes.data as Record<string, unknown>;
+                  const ct = String(obj.contractType ?? obj.type ?? "").toUpperCase();
+                  return !ct || ct.includes("VARIABLE") ? obj : null;
+                })()
+              : null;
+
+          if (!target && listRes?.success && listRes.data) {
+            const list = unwrapList<Record<string, unknown>>(listRes.data, [
+              "items",
+              "contracts",
+              "data",
+            ]);
+            const varList = list.filter((c) => {
+              const ct = String(c.contractType ?? c.type ?? "").toUpperCase();
+              return !ct || ct.includes("VARIABLE");
+            });
+            if (idParam) {
+              target =
+                varList.find((c) => String(c.contractId) === idParam) ?? null;
+            } else {
+              target = varList[0] ?? null;
+              setMissingIdFallback(Boolean(target));
+            }
           }
 
           if (target) {
-            setActiveContractId(target.contractId);
-            setStartDate(target.startDate);
-            setEndDate(target.endDate);
+            setActiveContractId(Number(target.contractId ?? idParam ?? 0));
             form.setFieldsValue({
-              partyName: target.partyName,
-              vehicleTypeId: vtList[0]?.vehicleTypeId ?? 1,
-              totalVehicles: target.totalVehicles ?? 3,
-              rateAmount: target.rateAmount ?? 45,
-              rateUnit: target.rateUnit ?? "Per Km",
+              contractName: String(
+                target.contractName ?? target.partyName ?? ""
+              ),
+              vehicleType: target.vehicleType
+                ? Number(target.vehicleType)
+                : vtList[0]?.vehicleTypeId ?? undefined,
+              numberOfVehicle: Number(
+                target.numberOfVehicle ?? target.totalVehicles ?? 1
+              ),
             });
+            if (typeof target.template === "string" && target.template.trim()) {
+              setTemplate(target.template);
+            }
           }
         }
       } finally {
@@ -123,27 +143,25 @@ export function VariableVehicleContractFormView({ mode }: { mode: "add" | "edit"
   }, [mode, idParam, form]);
 
   const handleSave = async (values: {
-    partyName: string;
-    vehicleTypeId: number;
-    totalVehicles: number;
-    rateAmount?: number;
-    rateUnit?: string;
+    contractName: string;
+    vehicleType: number;
+    numberOfVehicle: number;
   }) => {
-    if (!startDate || !endDate) {
-      message.error("Contract start and end dates are required.");
+    if (!template || template.replace(/<[^>]*>/g, "").trim().length === 0) {
+      message.error("Please input digital contract");
       return;
     }
     setSaving(true);
     try {
       const payload = {
+        type: "variable-vehicle",
         contractType: "VARIABLE_VEHICLE" as const,
-        partyName: values.partyName,
-        vehicleTypeId: values.vehicleTypeId,
-        totalVehicles: values.totalVehicles,
-        rateAmount: values.rateAmount,
-        rateUnit: values.rateUnit ?? "Per Km",
-        startDate,
-        endDate,
+        contractName: values.contractName,
+        partyName: values.contractName,
+        vehicleType: values.vehicleType,
+        vehicleTypeId: values.vehicleType,
+        numberOfVehicle: values.numberOfVehicle,
+        totalVehicles: values.numberOfVehicle,
         template,
       };
 
@@ -156,14 +174,10 @@ export function VariableVehicleContractFormView({ mode }: { mode: "add" | "edit"
       });
 
       if (res.success) {
-        message.success(
-          mode === "edit"
-            ? "Variable vehicle contract updated."
-            : "Variable vehicle contract created."
-        );
+        message.success(mode === "edit" ? "Contract Updated" : "Contract Created");
         router.push("/variable-vehicle-contract");
       } else {
-        message.error(res.error?.message ?? "Failed to save variable vehicle contract.");
+        message.error(res.error?.message ?? "Unable to save contract, Please try again!");
       }
     } finally {
       setSaving(false);
@@ -178,7 +192,7 @@ export function VariableVehicleContractFormView({ mode }: { mode: "add" | "edit"
             ? "Edit Variable Vehicle Contract"
             : "Add Variable Vehicle Contract"
         }
-        subtitle="Define contract name, vehicle type, fleet quantity, tariff unit, and clauses."
+        subtitle="Define contract name, vehicle type, total vehicles, and customize contract terms."
         backHref="/variable-vehicle-contract"
         breadcrumbs={[
           { title: "Variable Vehicle Contracts", href: "/variable-vehicle-contract" },
@@ -196,108 +210,82 @@ export function VariableVehicleContractFormView({ mode }: { mode: "add" | "edit"
         />
       )}
 
-      <Spin spinning={loading}><Card style={{ borderRadius: 10 }}>
-        <Form
-          form={form}
-          layout="vertical"
-          onFinish={handleSave}
-          initialValues={{
-            partyName: "Sagarmatha Logistics",
-            totalVehicles: 3,
-            rateAmount: 45,
-            rateUnit: "Per Km",
-          }}
-        >
-          <Row gutter={16}>
-            <Col xs={24} md={10}>
-              <Form.Item
-                name="partyName"
-                label="Contract Name / Party"
-                rules={[{ required: true, message: "Contract name is required" }]}
-              >
-                <Input placeholder="e.g., Sagarmatha Logistics Corridor Contract" />
-              </Form.Item>
-            </Col>
-            <Col xs={24} md={8}>
-              <Form.Item
-                name="vehicleTypeId"
-                label="Vehicle Type"
-                rules={[{ required: true, message: "Vehicle type is required" }]}
-              >
-                <Select
-                  showSearch
-                  placeholder="Select vehicle type"
-                  options={vehicleTypes.map((vt) => ({
-                    value: vt.vehicleTypeId,
-                    label: vt.name,
-                  }))}
-                />
-              </Form.Item>
-            </Col>
-            <Col xs={24} md={6}>
-              <Form.Item
-                name="totalVehicles"
-                label="Total Vehicles"
-                rules={[{ required: true, message: "Total vehicles is required" }]}
-              >
-                <InputNumber style={{ width: "100%" }} min={1} />
-              </Form.Item>
-            </Col>
-          </Row>
+      <Spin spinning={loading}>
+        <Card style={{ borderRadius: 10 }}>
+          <Form form={form} layout="vertical" onFinish={handleSave}>
+            <Row gutter={16}>
+              <Col span={24}>
+                <Form.Item
+                  name="contractName"
+                  label="Contract Name"
+                  rules={[{ required: true, message: "Please enter contract name" }]}
+                >
+                  <Input placeholder="Enter contract name" />
+                </Form.Item>
+              </Col>
+            </Row>
 
-          <Row gutter={16}>
-            <Col xs={12} md={6}>
-              <Form.Item name="rateAmount" label="Tariff Rate (NPR)">
-                <InputNumber style={{ width: "100%" }} min={1} />
-              </Form.Item>
-            </Col>
-            <Col xs={12} md={6}>
-              <Form.Item name="rateUnit" label="Rate Unit">
-                <Select
-                  options={[
-                    { value: "Per Km", label: "Per Km" },
-                    { value: "Per Trip", label: "Per Trip" },
-                    { value: "Per Ton", label: "Per Ton" },
+            <Row gutter={16}>
+              <Col xs={24} md={12}>
+                <Form.Item
+                  name="vehicleType"
+                  label="Vehicle Type"
+                  rules={[{ required: true, message: "Please select vehicle type" }]}
+                >
+                  <Select
+                    showSearch
+                    allowClear
+                    placeholder="Select vehicle type"
+                    optionFilterProp="label"
+                    options={vehicleTypes.map((vt) => ({
+                      value: vt.vehicleTypeId,
+                      label: vt.name,
+                    }))}
+                  />
+                </Form.Item>
+              </Col>
+              <Col xs={24} md={12}>
+                <Form.Item
+                  name="numberOfVehicle"
+                  label="Total Number of Vehicle"
+                  rules={[
+                    { required: true, message: "Please enter total number of vehicle" },
                   ]}
-                />
-              </Form.Item>
-            </Col>
-            <Col xs={24} md={6}>
-              <Form.Item label="Start Date (AD/BS)" required>
-                <NepaliDateInput value={startDate} onChange={(ad) => setStartDate(ad)} />
-              </Form.Item>
-            </Col>
-            <Col xs={24} md={6}>
-              <Form.Item label="End Date (AD/BS)" required>
-                <NepaliDateInput value={endDate} onChange={(ad) => setEndDate(ad)} />
-              </Form.Item>
-            </Col>
-          </Row>
+                >
+                  <InputNumber
+                    min={1}
+                    style={{ width: "100%" }}
+                    placeholder="Enter total number of vehicle"
+                  />
+                </Form.Item>
+              </Col>
+            </Row>
 
-          <Form.Item label="Contract Template" required>
-            <RichTextEditor
-              value={template}
-              onChange={setTemplate}
-              tags={VARIABLE_TAGS}
-              height={320}
-            />
-          </Form.Item>
+            <Form.Item label="Customize Contract" required>
+              <RichTextEditor
+                value={template}
+                onChange={setTemplate}
+                tags={VARIABLE_TAGS}
+                height={340}
+              />
+            </Form.Item>
 
-          <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 16 }}>
-            <Space>
-              <Button onClick={() => router.push("/variable-vehicle-contract")}>Cancel</Button>
-              <Button
-                type="primary"
-                htmlType="submit"
-                icon={<SaveOutlined />}
-                loading={saving}
-              >
-                {mode === "edit" ? "Update Contract" : "Save Contract"}
-              </Button>
-            </Space>
-          </div>
-        </Form>
-      </Card></Spin>
+            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 16 }}>
+              <Space>
+                <Button onClick={() => router.push("/variable-vehicle-contract")}>Cancel</Button>
+                <Button
+                  type="primary"
+                  htmlType="submit"
+                  icon={<SaveOutlined />}
+                  loading={saving}
+                >
+                  {mode === "edit" ? "Update" : "Save"}
+                </Button>
+              </Space>
+            </div>
+          </Form>
+        </Card>
+      </Spin>
     </div>
   );
 }

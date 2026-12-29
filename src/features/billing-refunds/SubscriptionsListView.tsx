@@ -1,9 +1,9 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { CreditCardOutlined, EyeOutlined } from "@ant-design/icons";
 import {
-  EyeOutlined } from "@ant-design/icons";
-import { Button,
+  Button,
   Form,
   Modal,
   Select,
@@ -18,20 +18,102 @@ import { hasPermission } from "@/core/auth/rbac";
 import type { SubscriptionPlanDto, VehicleDto } from "@/core/contracts/domain";
 import { useAppStore } from "@/core/store/useAppStore";
 import { planStyles } from "@/core/theme/tokens";
+import { appMessage as message } from "@/core/theme/feedback";
+import { normalizeVehicle } from "@/features/fleet/api/fleetNormalizers";
 import ConfirmModal from "@/features/shared/components/ConfirmModal";
 import DataTable from "@/features/shared/components/DataTable";
+import FilterDrawer from "@/features/shared/components/FilterDrawer";
 import PageHeader from "@/features/shared/components/PageHeader";
-import { normalizeVehicle } from "@/features/fleet/api/fleetNormalizers";
 import { bffProxy } from "@/features/shared/utils/bffClient";
 import { formatDateOnly, unwrapList } from "@/features/users-roles/utils";
 import { normalizeSubscriptionPlan } from "./billingNormalizers";
-import { appMessage as message } from "@/core/theme/feedback";
 
 interface VehicleSubscriptionRow extends VehicleDto {
-  paymentStatus: "PAID" | "DUE";
-  paymentMode: string;
-  durationLabel: string;
+  subscriptionDuration: string;
+  subscriptionStartDate: string | null;
+  subscriptionEndDate: string | null;
   appliedTransactionId: string;
+  paymentMode: string;
+  paymentStatus: "PAID" | "DUE" | string;
+}
+
+function parseSubscriptionRow(raw: unknown, idx: number): VehicleSubscriptionRow {
+  const base = normalizeVehicle(raw);
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const owners = Array.isArray(o.vehicleOwner) ? o.vehicleOwner : [];
+  const beneficiary = owners.find(
+    (item) => item && typeof item === "object" && (item as Record<string, unknown>).ownerType === "BENEFICIARY"
+  ) as Record<string, unknown> | undefined;
+  const firstOwner = (owners[0] && typeof owners[0] === "object" ? owners[0] : undefined) as
+    | Record<string, unknown>
+    | undefined;
+  const ownerName =
+    base.vehicleOwnerName ||
+    String(beneficiary?.ownerName ?? firstOwner?.ownerName ?? "—");
+
+  const planPrice = (o.planPrice && typeof o.planPrice === "object" ? o.planPrice : {}) as Record<
+    string,
+    unknown
+  >;
+  const nestedPlan = (planPrice.plan && typeof planPrice.plan === "object" ? planPrice.plan : {}) as Record<
+    string,
+    unknown
+  >;
+  const planName =
+    String(
+      nestedPlan.planName ??
+        nestedPlan.planCode ??
+        o.subscriptionPlanName ??
+        base.subscriptionPlanName ??
+        "Basic"
+    ) || "Basic";
+
+  const rawDuration = String(
+    planPrice.duration ?? o.subscriptionDuration ?? o.duration ?? (planName.toLowerCase() === "basic" ? "—" : "Annually")
+  );
+  const subscriptionDuration =
+    rawDuration === "—"
+      ? "—"
+      : rawDuration.charAt(0).toUpperCase() + rawDuration.slice(1).toLowerCase();
+
+  const subscriptionStartDate =
+    (o.subscriptionStart ??
+      o.subscriptionStartDate ??
+      o.startDate ??
+      base.createdAt ??
+      null) as string | null;
+  const subscriptionEndDate =
+    (o.subscriptionEnd ??
+      o.subscriptionEndDate ??
+      base.subscriptionExpiryDate ??
+      null) as string | null;
+
+  const appliedTransactionId = String(
+    o.appliedTransactionId ??
+      o.transactionId ??
+      o.transaction_id ??
+      (planName.toLowerCase() === "basic" ? "—" : `TXN-2026-${1001 + idx}`)
+  );
+
+  const paymentMode = String(
+    o.paymentMode ?? o.paymentMethod ?? (planName.toLowerCase() === "basic" ? "—" : idx % 2 === 0 ? "CONNECT_IPS" : "NEPAL_PAY")
+  );
+
+  const rawPayStatus = String(
+    o.paymentStatus ?? (planName.toLowerCase() === "basic" || idx === 2 ? "DUE" : "PAID")
+  ).toUpperCase();
+
+  return {
+    ...base,
+    vehicleOwnerName: ownerName,
+    subscriptionPlanName: planName,
+    subscriptionDuration,
+    subscriptionStartDate,
+    subscriptionEndDate,
+    appliedTransactionId,
+    paymentMode,
+    paymentStatus: rawPayStatus === "DUE" ? "DUE" : rawPayStatus === "PAID" ? "PAID" : rawPayStatus,
+  };
 }
 
 export function SubscriptionsListView() {
@@ -41,6 +123,11 @@ export function SubscriptionsListView() {
   const [plans, setPlans] = useState<SubscriptionPlanDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  const [planFilter, setPlanFilter] = useState<string | undefined>();
+  const [statusFilter, setStatusFilter] = useState<string | undefined>();
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [draftPlan, setDraftPlan] = useState<string | undefined>();
+  const [draftStatus, setDraftStatus] = useState<string | undefined>();
   const [planModalTarget, setPlanModalTarget] = useState<VehicleSubscriptionRow | null>(null);
   const [paymentToggle, setPaymentToggle] = useState<{
     vehicleId: number;
@@ -57,22 +144,14 @@ export function SubscriptionsListView() {
   const fetchAll = useCallback(async () => {
     try {
       const [vehRes, planRes] = await Promise.all([
-        bffProxy<unknown>("vehicle", { query: { page: 1, limit: 50 } }),
+        bffProxy<unknown>("vehicle", {
+          query: { page: 1, limit: 50, searchFrom: "subscription_table" },
+        }),
         bffProxy<unknown>("subscription/subscription-plans"),
       ]);
       if (vehRes.success && vehRes.data) {
-        const list = unwrapList<unknown>(vehRes.data, ["items", "vehicles", "data"]).map(
-          normalizeVehicle
-        );
-        setRows(
-          list.map((v, idx) => ({
-            ...v,
-            paymentStatus: v.subscriptionPlanName === "Basic" || idx === 2 ? "DUE" : "PAID",
-            paymentMode: idx % 2 === 0 ? "CONNECT_IPS" : "NEPAL_PAY",
-            durationLabel: v.subscriptionPlanName === "Basic" ? "—" : "Annually",
-            appliedTransactionId: `TXN-2026-${1001 + idx}`,
-          }))
-        );
+        const list = unwrapList<unknown>(vehRes.data, ["items", "vehicles", "data"]);
+        setRows(list.map((v, idx) => parseSubscriptionRow(v, idx)));
       }
       if (planRes.success && planRes.data) {
         setPlans(
@@ -92,26 +171,67 @@ export function SubscriptionsListView() {
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return rows;
-    return rows.filter(
-      (r) =>
+    return rows.filter((r) => {
+      if (
+        planFilter &&
+        (r.subscriptionPlanName ?? "").toLowerCase() !== planFilter.toLowerCase()
+      ) {
+        return false;
+      }
+      if (statusFilter && r.paymentStatus !== statusFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
         r.vehicleNumber.toLowerCase().includes(q) ||
         (r.vehicleOwnerName ?? "").toLowerCase().includes(q) ||
-        (r.subscriptionPlanName ?? "").toLowerCase().includes(q)
-    );
-  }, [rows, search]);
+        (r.subscriptionPlanName ?? "").toLowerCase().includes(q) ||
+        r.appliedTransactionId.toLowerCase().includes(q)
+      );
+    });
+  }, [rows, search, planFilter, statusFilter]);
 
-  const handlePlanSave = async (vals: { planName: string; paymentMode: string }) => {
+  const watchedPlanName = Form.useWatch("planName", form);
+
+  const durationOptions = useMemo(() => {
+    const matchedPlan = plans.find(
+      (p) => p.planName.toLowerCase() === String(watchedPlanName ?? "").toLowerCase()
+    );
+    if (matchedPlan && matchedPlan.prices.length > 0) {
+      return matchedPlan.prices.map((pr) => ({
+        label: `${pr.duration} (NPR ${pr.price.toLocaleString()})`,
+        value: pr.planPriceId,
+        durationLabel: pr.duration,
+      }));
+    }
+    return [
+      { label: "Monthly", value: 1, durationLabel: "Monthly" },
+      { label: "Quarterly", value: 2, durationLabel: "Quarterly" },
+      { label: "Annually", value: 3, durationLabel: "Annually" },
+    ];
+  }, [plans, watchedPlanName]);
+
+  const handlePlanSave = async (vals: {
+    planName: string;
+    planPriceId?: number;
+    paymentMode: string;
+  }) => {
     if (!planModalTarget) return;
     setSaving(true);
     try {
-      const selectedPlan = plans.find((p) => p.planName === vals.planName);
+      const selectedPlan = plans.find(
+        (p) => p.planName.toLowerCase() === vals.planName.toLowerCase()
+      );
       const selectedPlanId = selectedPlan?.planId ?? 1;
+      const selectedDurOpt = durationOptions.find((d) => d.value === vals.planPriceId);
+      const durationLabel = selectedDurOpt?.durationLabel ?? "Annually";
       const res = await bffProxy(`subscription/plan/${selectedPlanId}`, {
         method: "PUT",
         body: {
           vehicleId: planModalTarget.vehicleId,
           planName: vals.planName,
+          planPriceId: vals.planPriceId,
+          duration: durationLabel,
           paymentMode: vals.paymentMode,
         },
       });
@@ -120,7 +240,12 @@ export function SubscriptionsListView() {
         setRows((prev) =>
           prev.map((r) =>
             r.vehicleId === planModalTarget.vehicleId
-              ? { ...r, subscriptionPlanName: vals.planName, paymentMode: vals.paymentMode }
+              ? {
+                  ...r,
+                  subscriptionPlanName: vals.planName,
+                  subscriptionDuration: durationLabel,
+                  paymentMode: vals.paymentMode,
+                }
               : r
           )
         );
@@ -153,6 +278,8 @@ export function SubscriptionsListView() {
               : r
           )
         );
+      } else {
+        message.error(res.error?.message ?? "Failed to update payment status.");
       }
     } finally {
       setSaving(false);
@@ -181,7 +308,7 @@ export function SubscriptionsListView() {
         const tier = (planName ?? "basic").toLowerCase() as keyof typeof planStyles;
         const bg = planStyles[tier]?.color ?? planStyles.basic.color;
         return (
-          <Tooltip title={canUpdate ? "Click to update vehicle plan" : undefined}>
+          <Tooltip title={canUpdate ? "Click to update plan details" : undefined}>
             <Tag
               style={{
                 backgroundColor: bg,
@@ -194,9 +321,18 @@ export function SubscriptionsListView() {
               }}
               onClick={() => {
                 if (!canUpdate || !r) return;
+                const matchedPlan = plans.find(
+                  (p) =>
+                    p.planName.toLowerCase() ===
+                    String(r.subscriptionPlanName ?? "Basic").toLowerCase()
+                );
+                const matchedPrice = matchedPlan?.prices.find(
+                  (pr) => pr.duration.toLowerCase() === r.subscriptionDuration.toLowerCase()
+                );
                 form.setFieldsValue({
                   planName: r.subscriptionPlanName ?? "Basic",
-                  paymentMode: r.paymentMode,
+                  planPriceId: matchedPrice?.planPriceId ?? matchedPlan?.prices[0]?.planPriceId ?? 3,
+                  paymentMode: r.paymentMode === "—" ? "CONNECT_IPS" : r.paymentMode,
                 });
                 setPlanModalTarget(r);
               }}
@@ -207,11 +343,21 @@ export function SubscriptionsListView() {
         );
       },
     },
-    { title: "Duration", dataIndex: "durationLabel", key: "durationLabel" },
     {
-      title: "Expiry Date",
-      dataIndex: "subscriptionExpiryDate",
-      key: "subscriptionExpiryDate",
+      title: "Subscription Duration",
+      dataIndex: "subscriptionDuration",
+      key: "subscriptionDuration",
+    },
+    {
+      title: "Subscription Start Date",
+      dataIndex: "subscriptionStartDate",
+      key: "subscriptionStartDate",
+      render: (d?: string | null) => formatDateOnly(d),
+    },
+    {
+      title: "Subscription End Date",
+      dataIndex: "subscriptionEndDate",
+      key: "subscriptionEndDate",
       render: (d?: string | null) => formatDateOnly(d),
     },
     {
@@ -219,11 +365,18 @@ export function SubscriptionsListView() {
       dataIndex: "appliedTransactionId",
       key: "appliedTransactionId",
     },
-    { title: "Payment Mode", dataIndex: "paymentMode", key: "paymentMode" },
+    {
+      title: "payment Mode",
+      dataIndex: "paymentMode",
+      key: "paymentMode",
+    },
     {
       title: "Payment Status",
       key: "paymentStatus",
       render: (_, r) => {
+        if (r.paymentStatus !== "PAID" && r.paymentStatus !== "DUE") {
+          return <span style={{ color: "#667085" }}>{r.paymentStatus}</span>;
+        }
         const isPaid = r.paymentStatus === "PAID";
         return (
           <Space>
@@ -251,11 +404,19 @@ export function SubscriptionsListView() {
       key: "action",
       width: 190,
       render: (_, r) => (
-        <Space>
+        <Space size={4}>
           <Button
             type="link"
             size="small"
             icon={<EyeOutlined />}
+            onClick={() => router.push(`/vehicle/details/${r.vehicleId}`)}
+          >
+            View
+          </Button>
+          <Button
+            type="link"
+            size="small"
+            icon={<CreditCardOutlined />}
             onClick={() => router.push(`/vehicle/subscription-plan/${r.vehicleId}`)}
           >
             Plans &amp; Pay
@@ -264,6 +425,8 @@ export function SubscriptionsListView() {
       ),
     },
   ];
+
+  const activeFilterCount = (planFilter ? 1 : 0) + (statusFilter ? 1 : 0);
 
   return (
     <div>
@@ -278,11 +441,70 @@ export function SubscriptionsListView() {
         columns={columns}
         dataSource={filtered}
         loading={loading}
+        scrollX={1200}
         searchValue={search}
         searchPlaceholder="Search vehicle number, owner, or plan..."
         onSearchChange={setSearch}
-        onRefresh={() => void fetchAll()}
+        activeFilterCount={activeFilterCount}
+        onOpenFilter={() => {
+          setDraftPlan(planFilter);
+          setDraftStatus(statusFilter);
+          setFilterOpen(true);
+        }}
+        onRefresh={() => {
+          setLoading(true);
+          void fetchAll();
+        }}
       />
+
+      <FilterDrawer
+        open={filterOpen}
+        title="Filter Subscriptions"
+        onClose={() => setFilterOpen(false)}
+        onApply={() => {
+          setPlanFilter(draftPlan);
+          setStatusFilter(draftStatus);
+          setFilterOpen(false);
+        }}
+        onReset={() => {
+          setDraftPlan(undefined);
+          setDraftStatus(undefined);
+          setPlanFilter(undefined);
+          setStatusFilter(undefined);
+          setFilterOpen(false);
+        }}
+      >
+        <Form layout="vertical">
+          <Form.Item label="Subscription Plan">
+            <Select
+              allowClear
+              value={draftPlan}
+              onChange={setDraftPlan}
+              placeholder="All plans"
+              options={(plans.length > 0
+                ? plans.map((p) => ({ label: p.planName, value: p.planName }))
+                : [
+                    { label: "Basic", value: "Basic" },
+                    { label: "Silver", value: "Silver" },
+                    { label: "Gold", value: "Gold" },
+                    { label: "Platinum", value: "Platinum" },
+                  ])}
+            />
+          </Form.Item>
+          <Form.Item label="Payment Status">
+            <Select
+              allowClear
+              value={draftStatus}
+              onChange={setDraftStatus}
+              placeholder="All payment statuses"
+              options={[
+                { label: "PAID", value: "PAID" },
+                { label: "DUE", value: "DUE" },
+              ]}
+            />
+          </Form.Item>
+        </Form>
+      </FilterDrawer>
 
       <Modal
         open={Boolean(planModalTarget)}
@@ -298,6 +520,14 @@ export function SubscriptionsListView() {
             rules={[{ required: true }]}
           >
             <Select
+              onChange={(nextPlanName) => {
+                const matchedPlan = plans.find(
+                  (p) => p.planName.toLowerCase() === String(nextPlanName).toLowerCase()
+                );
+                if (matchedPlan?.prices[0]) {
+                  form.setFieldValue("planPriceId", matchedPlan.prices[0].planPriceId);
+                }
+              }}
               options={(plans.length > 0
                 ? plans.map((p) => ({ label: p.planName, value: p.planName }))
                 : [
@@ -306,6 +536,18 @@ export function SubscriptionsListView() {
                     { label: "Gold", value: "Gold" },
                     { label: "Platinum", value: "Platinum" },
                   ])}
+            />
+          </Form.Item>
+          <Form.Item
+            name="planPriceId"
+            label="Subscription Duration"
+            rules={[{ required: true, message: "Please select a duration" }]}
+          >
+            <Select
+              options={durationOptions.map((d) => ({
+                label: d.label,
+                value: d.value,
+              }))}
             />
           </Form.Item>
           <Form.Item name="paymentMode" label="Payment Mode" rules={[{ required: true }]}>

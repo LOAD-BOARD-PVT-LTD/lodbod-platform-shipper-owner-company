@@ -11,6 +11,14 @@ export function unwrapList<T>(payload: unknown, keys: string[] = []): T[] {
         return obj[k] as T[];
       }
     }
+    if (obj.data && typeof obj.data === "object" && !Array.isArray(obj.data)) {
+      const inner = obj.data as Record<string, unknown>;
+      for (const k of [...keys, "items", "rows", "data", "list", "results"]) {
+        if (Array.isArray(inner[k])) {
+          return inner[k] as T[];
+        }
+      }
+    }
   }
   return [];
 }
@@ -42,8 +50,40 @@ export function formatDateOnly(value?: string | null): string {
   return d.isValid() ? d.format("YYYY-MM-DD") : String(value);
 }
 
+export function downloadCsv(
+  rows: Array<Record<string, unknown>>,
+  filenamePrefix: string
+): void {
+  if (!rows || rows.length === 0) {
+    throw new Error("No data rows available to export.");
+  }
+  const headers = Object.keys(rows[0]);
+  const csvLines = [
+    headers.map((h) => `"${String(h).replace(/"/g, '""')}"`).join(","),
+    ...rows.map((row) =>
+      headers
+        .map((h) => `"${String(row[h] ?? "").replace(/"/g, '""')}"`)
+        .join(",")
+    ),
+  ];
+  const blob = new Blob([csvLines.join("\n")], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.setAttribute("href", url);
+  link.setAttribute(
+    "download",
+    filenamePrefix.endsWith(".csv") ? filenamePrefix : `${filenamePrefix}.csv`
+  );
+  link.style.visibility = "hidden";
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
 export interface PermissionMatrixItem {
   key: string;
+  permissionId?: number;
   resource: string;
   action: string;
   actionLabel: string;
@@ -66,7 +106,7 @@ export const EXCLUDED_PERMISSION_RESOURCES = new Set([
 ]);
 
 export function parsePermissionStrings(rawList: unknown): PermissionMatrixItem[] {
-  const arr = Array.isArray(rawList) ? rawList : [];
+  const arr = unwrapList<unknown>(rawList, ["permissions", "data", "items"]);
   const items: PermissionMatrixItem[] = [];
 
   for (const entry of arr) {
@@ -82,7 +122,7 @@ export function parsePermissionStrings(rawList: unknown): PermissionMatrixItem[]
           : action;
       items.push({ key: entry, resource, action, actionLabel });
     } else if (entry && typeof entry === "object") {
-      const obj = entry as { resource?: string; action?: string };
+      const obj = entry as { permissionId?: number; id?: number; resource?: string; action?: string };
       if (!obj.resource || !obj.action || obj.action === "list") continue;
       if (EXCLUDED_PERMISSION_RESOURCES.has(obj.resource)) continue;
       const key = `${obj.resource}:${obj.action}`;
@@ -92,7 +132,13 @@ export function parsePermissionStrings(rawList: unknown): PermissionMatrixItem[]
           : obj.action === "list_all"
           ? "list"
           : obj.action;
-      items.push({ key, resource: obj.resource, action: obj.action, actionLabel });
+      items.push({
+        key,
+        permissionId: obj.permissionId ?? obj.id,
+        resource: obj.resource,
+        action: obj.action,
+        actionLabel,
+      });
     }
   }
 

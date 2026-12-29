@@ -1,9 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import {
-  BellOutlined,
-  SendOutlined } from "@ant-design/icons";
+import { BellOutlined, SaveOutlined, SendOutlined } from "@ant-design/icons";
 import {
   Alert,
   Button,
@@ -19,10 +17,10 @@ import {
   Tag,
   Typography,
 } from "antd";
+import { appMessage as message } from "@/core/theme/feedback";
 import PageHeader from "@/features/shared/components/PageHeader";
 import { bffProxy } from "@/features/shared/utils/bffClient";
 import { unwrapList } from "@/features/users-roles/utils";
-import { appMessage as message } from "@/core/theme/feedback";
 
 export type NotificationAudienceType = "shipper" | "driver" | "vehicle_owner";
 
@@ -77,8 +75,7 @@ const NOTIFICATION_TEMPLATES: Record<
     },
     {
       title: "Update Regarding Bid Orders",
-      defaultMessage:
-        "Update on bid for order {{orderCode}}: {{bidStatus}}.",
+      defaultMessage: "Update on bid for order {{orderCode}}: {{bidStatus}}.",
       tags: ["orderCode", "bidStatus", "bidAmount", "shipperName"],
     },
     {
@@ -101,8 +98,7 @@ const NOTIFICATION_TEMPLATES: Record<
     },
     {
       title: "Changes in Vehicle Status",
-      defaultMessage:
-        "Vehicle {{vehicleNumber}} status changed to {{vehicleStatus}}.",
+      defaultMessage: "Vehicle {{vehicleNumber}} status changed to {{vehicleStatus}}.",
       tags: ["vehicleNumber", "vehicleStatus"],
     },
     {
@@ -224,6 +220,7 @@ export function CustomizedNotificationView({
   const [messagesMap, setMessagesMap] = useState<Record<string, string>>(() =>
     Object.fromEntries(templates.map((t) => [t.title, t.defaultMessage]))
   );
+  const [remoteTagsMap, setRemoteTagsMap] = useState<Record<string, string[]>>({});
   const [targetScope, setTargetScope] = useState<"ALL" | "SELECTED">("ALL");
   const [recipients, setRecipients] = useState<Array<{ label: string; value: number }>>([]);
   const [selectedRecipientIds, setSelectedRecipientIds] = useState<number[]>([]);
@@ -233,6 +230,58 @@ export function CustomizedNotificationView({
     () => templates.find((t) => t.title === activeTitle) ?? templates[0],
     [templates, activeTitle]
   );
+
+  // Fetch dynamic tags and saved message from GET notification/tags
+  useEffect(() => {
+    let active = true;
+    const loadTags = async () => {
+      const apiType = audience === "vehicle_owner" ? "vehicle_owner" : audience;
+      const res = await bffProxy<unknown>("notification/tags", {
+        query: { type: apiType, title: activeTitle },
+      });
+      if (!active || !res.success || !res.data) return;
+
+      if (Array.isArray(res.data)) {
+        const stringTags = res.data.filter((t): t is string => typeof t === "string");
+        if (stringTags.length > 0) {
+          setRemoteTagsMap((prev) => ({ ...prev, [activeTitle]: stringTags }));
+          return;
+        }
+        const matchedObj = res.data.find(
+          (item): item is Record<string, unknown> =>
+            Boolean(item) &&
+            typeof item === "object" &&
+            String((item as Record<string, unknown>).title ?? "") === activeTitle
+        );
+        if (matchedObj) {
+          if (Array.isArray(matchedObj.tags)) {
+            setRemoteTagsMap((prev) => ({
+              ...prev,
+              [activeTitle]: (matchedObj.tags as unknown[]).map(String),
+            }));
+          }
+          if (typeof matchedObj.message === "string" && matchedObj.message.trim()) {
+            setMessagesMap((prev) => ({ ...prev, [activeTitle]: String(matchedObj.message) }));
+          }
+        }
+      } else if (typeof res.data === "object") {
+        const obj = res.data as Record<string, unknown>;
+        if (Array.isArray(obj.tags)) {
+          setRemoteTagsMap((prev) => ({
+            ...prev,
+            [activeTitle]: (obj.tags as unknown[]).map(String),
+          }));
+        }
+        if (typeof obj.message === "string" && obj.message.trim()) {
+          setMessagesMap((prev) => ({ ...prev, [activeTitle]: String(obj.message) }));
+        }
+      }
+    };
+    void loadTags();
+    return () => {
+      active = false;
+    };
+  }, [audience, activeTitle]);
 
   useEffect(() => {
     const loadRecipients = async () => {
@@ -277,6 +326,11 @@ export function CustomizedNotificationView({
     void loadRecipients();
   }, [audience]);
 
+  const activeTags = useMemo(() => {
+    const remote = remoteTagsMap[activeTemplate.title] ?? [];
+    return Array.from(new Set([...activeTemplate.tags, ...remote]));
+  }, [activeTemplate, remoteTagsMap]);
+
   const currentText = messagesMap[activeTemplate.title] ?? "";
 
   const renderedPreview = useMemo(() => {
@@ -290,7 +344,7 @@ export function CustomizedNotificationView({
     setMessagesMap((prev) => ({ ...prev, [activeTemplate.title]: next }));
   };
 
-  const handleSaveAndSend = async () => {
+  const handleSaveTemplate = async (dispatchAfter: boolean) => {
     if (!currentText.trim()) {
       message.warning("Please enter a notification message.");
       return;
@@ -298,7 +352,7 @@ export function CustomizedNotificationView({
     setSaving(true);
     try {
       const tags = Array.from(currentText.matchAll(/\{\{(\w+)\}\}/g), (m) => `{{${m[1]}}}`);
-      const res = await bffProxy("notification/message", {
+      const saveRes = await bffProxy("notification/message", {
         method: "POST",
         body: {
           type: audience,
@@ -309,12 +363,31 @@ export function CustomizedNotificationView({
           recipientIds: targetScope === "SELECTED" ? selectedRecipientIds : undefined,
         },
       });
-      if (res.success) {
-        message.success(
-          `${activeTemplate.title} notification template saved & dispatched.`
-        );
+      if (!saveRes.success) {
+        message.error(saveRes.error?.message ?? "Failed to save notification template.");
+        return;
+      }
+
+      if (dispatchAfter) {
+        const sendRes = await bffProxy("notification/send", {
+          method: "POST",
+          body: {
+            type: audience,
+            title: activeTemplate.title,
+            message: renderedPreview,
+            targetScope,
+            recipientIds: targetScope === "SELECTED" ? selectedRecipientIds : undefined,
+          },
+        });
+        if (sendRes.success) {
+          message.success(`${activeTemplate.title} template saved & dispatched.`);
+        } else {
+          message.warning(
+            sendRes.error?.message ?? "Template saved, but dispatch returned an error."
+          );
+        }
       } else {
-        message.error(res.error?.message ?? "Failed to dispatch notification.");
+        message.success(`${activeTemplate.title} notification template saved.`);
       }
     } finally {
       setSaving(false);
@@ -340,7 +413,7 @@ export function CustomizedNotificationView({
         ]}
       />
 
-      <Card style={{ borderRadius: 10 }}>
+      <Card style={{ borderRadius: 12 }}>
         <Row gutter={[20, 20]}>
           <Col xs={24} md={8}>
             <Tabs
@@ -406,10 +479,10 @@ export function CustomizedNotificationView({
 
               <div>
                 <Typography.Text strong style={{ fontSize: 12, display: "block", marginBottom: 8 }}>
-                  Dynamic Tags:
+                  Tags:
                 </Typography.Text>
                 <Space wrap>
-                  {activeTemplate.tags.map((tag) => (
+                  {activeTags.map((tag) => (
                     <Tag
                       key={tag}
                       color="orange"
@@ -439,13 +512,20 @@ export function CustomizedNotificationView({
                     }))
                   }
                 >
-                  Reset Default
+                  Cancel
+                </Button>
+                <Button
+                  icon={<SaveOutlined />}
+                  loading={saving}
+                  onClick={() => void handleSaveTemplate(false)}
+                >
+                  Save
                 </Button>
                 <Button
                   type="primary"
                   icon={<SendOutlined />}
                   loading={saving}
-                  onClick={() => void handleSaveAndSend()}
+                  onClick={() => void handleSaveTemplate(true)}
                 >
                   Save &amp; Dispatch
                 </Button>

@@ -2,12 +2,13 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { PlusOutlined, RedoOutlined, UserOutlined } from "@ant-design/icons";
-import { Button, Form, Input, InputNumber, Select, Space, Tabs, Typography } from "antd";
+import { Alert, Button, Form, Input, InputNumber, Select, Space, Tabs, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { useRouter } from "next/navigation";
 import { hasPermission } from "@/core/auth/rbac";
 import { useAppStore } from "@/core/store/useAppStore";
 import { color } from "@/core/theme/tokens";
+import { appMessage as message } from "@/core/theme/feedback";
 import ConfirmModal from "@/features/shared/components/ConfirmModal";
 import DataTable from "@/features/shared/components/DataTable";
 import FilterDrawer from "@/features/shared/components/FilterDrawer";
@@ -15,21 +16,19 @@ import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
 import { bffProxy } from "@/features/shared/utils/bffClient";
 import { SHIPMENT_MATERIALS, formatNpr } from "./constants";
-import { appMessage as message } from "@/core/theme/feedback";
 import {
   extractListTotal,
   normalizeRequestOrderList,
   type NormalizedRequestOrderRow,
 } from "./orderUtils";
 
-type OrderTab = "NEW" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED" | "DRAFT";
+type OrderTab = "NEW" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED";
 
 const TAB_STATUS_QUERY: Record<OrderTab, string> = {
   NEW: "payment_accepted",
   IN_PROGRESS: "order_in_progress,pending",
   COMPLETED: "completed",
   CANCELLED: "canceled_by_shipper",
-  DRAFT: "draft",
 };
 
 export function OrdersListView() {
@@ -39,6 +38,7 @@ export function OrdersListView() {
 
   const [activeTab, setActiveTab] = useState<OrderTab>("NEW");
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [orders, setOrders] = useState<NormalizedRequestOrderRow[]>([]);
   const [total, setTotal] = useState(0);
   const [search, setSearch] = useState("");
@@ -56,25 +56,45 @@ export function OrdersListView() {
   const [cancelling, setCancelling] = useState(false);
 
   const fetchOrders = useCallback(async () => {
-    const endpoint = activeTab === "DRAFT" ? "order" : "order/requestandorder";
-    const res = await bffProxy<unknown>(endpoint, {
-      query: {
-        status: TAB_STATUS_QUERY[activeTab],
-        page,
-        limit: pageSize,
-      },
-    });
-    if (!res.success || !res.data) {
-      return { rows: [] as NormalizedRequestOrderRow[], total: 0 };
+    try {
+      const res = await bffProxy<unknown>("order/requestandorder", {
+        query: {
+          status: TAB_STATUS_QUERY[activeTab],
+          page,
+          limit: pageSize,
+        },
+      });
+      if (!res.success) {
+        return {
+          rows: [] as NormalizedRequestOrderRow[],
+          total: 0,
+          errorMsg: res.error?.message ?? "Failed to load orders.",
+        };
+      }
+      if (!res.data) {
+        return { rows: [] as NormalizedRequestOrderRow[], total: 0, errorMsg: null };
+      }
+      const rows = normalizeRequestOrderList(res.data);
+      return {
+        rows,
+        total: res.meta?.total ?? extractListTotal(res.data, rows.length),
+        errorMsg: null,
+      };
+    } catch (err) {
+      return {
+        rows: [] as NormalizedRequestOrderRow[],
+        total: 0,
+        errorMsg: err instanceof Error ? err.message : "Failed to load orders.",
+      };
     }
-    const rows = normalizeRequestOrderList(res.data);
-    return { rows, total: res.meta?.total ?? extractListTotal(res.data, rows.length) };
   }, [activeTab, page, pageSize]);
 
   const loadOrders = useCallback(async () => {
     setLoading(true);
     try {
       const result = await fetchOrders();
+      setErrorMsg(result.errorMsg);
+      if (result.errorMsg) message.error(result.errorMsg);
       setOrders(result.rows);
       setTotal(result.total);
     } finally {
@@ -87,6 +107,8 @@ export function OrdersListView() {
     fetchOrders()
       .then((result) => {
         if (!active) return;
+        setErrorMsg(result.errorMsg);
+        if (result.errorMsg) message.error(result.errorMsg);
         setOrders(result.rows);
         setTotal(result.total);
       })
@@ -128,7 +150,7 @@ export function OrdersListView() {
     if (!cancelOrder) return;
     setCancelling(true);
     try {
-      const res = await bffProxy(`order/${cancelOrder.orderId}`, {
+      const res = await bffProxy(`order/cancel/${cancelOrder.orderId}`, {
         method: "PUT",
         body: { status: "CANCELLED" },
       });
@@ -144,6 +166,7 @@ export function OrdersListView() {
     }
   };
 
+  // Exact 10 live columns matching Order/index.tsx
   const columns: ColumnsType<NormalizedRequestOrderRow> = [
     {
       title: "Need Number",
@@ -230,32 +253,20 @@ export function OrdersListView() {
               <Button
                 size="small"
                 type="link"
-                onClick={() =>
-                  router.push(`/order/details/${lowerStatus}/${detailId}`)
-                }
+                onClick={() => router.push(`/order/detail/${detailId}`)}
               >
                 View
               </Button>
             )}
-            {activeTab === "DRAFT" ? (
-              <Button
-                size="small"
-                type="link"
-                onClick={() => router.push(`/orders/create?orderId=${r.orderId}&action=draft`)}
-              >
-                Resume
-              </Button>
-            ) : (
-              <Button
-                size="small"
-                type="link"
-                icon={<RedoOutlined />}
-                onClick={() => router.push(`/orders/create?orderId=${r.orderId}&action=repeat`)}
-              >
-                Repeat Order
-              </Button>
-            )}
-            {(lowerStatus === "new" || lowerStatus === "bidding" || lowerStatus === "draft") && (
+            <Button
+              size="small"
+              type="link"
+              icon={<RedoOutlined />}
+              onClick={() => router.push(`/orders/create?orderId=${r.orderId}&action=repeat`)}
+            >
+              Repeat Order
+            </Button>
+            {(lowerStatus === "new" || lowerStatus === "bidding" || lowerStatus === "payment_accepted") && (
               <Button
                 size="small"
                 type="link"
@@ -271,21 +282,23 @@ export function OrdersListView() {
     },
   ];
 
+  // Exact 4 live tabs
   const tabItems: Array<{ key: OrderTab; label: string }> = [
     { key: "NEW", label: "New Orders" },
     { key: "IN_PROGRESS", label: "Orders in Progress" },
     { key: "COMPLETED", label: "Completed Orders" },
     { key: "CANCELLED", label: "Cancelled Orders" },
-    { key: "DRAFT", label: "Draft" },
   ];
 
-  const hasClientFilter = Boolean(search.trim() || materialFilter || minWeight !== undefined || locationFilter.trim());
+  const hasClientFilter = Boolean(
+    search.trim() || materialFilter || minWeight !== undefined || locationFilter.trim()
+  );
 
   return (
     <div>
       <PageHeader
         title="Orders"
-        subtitle="Track your shipment orders across New, In Progress, Completed, Cancelled, and Draft states."
+        subtitle="View your order details."
         breadcrumbs={[{ title: "Dashboard", href: "/" }, { title: "Orders" }]}
         extra={
           canCreate && (
@@ -299,6 +312,21 @@ export function OrdersListView() {
           )
         }
       />
+
+      {errorMsg && (
+        <Alert
+          type="error"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message="Unable to load orders"
+          description={errorMsg}
+          action={
+            <Button size="small" onClick={() => void loadOrders()}>
+              Retry
+            </Button>
+          }
+        />
+      )}
 
       <Tabs
         activeKey={activeTab}
