@@ -535,6 +535,20 @@ export class MockRestAdapter implements BackendRestAdapter {
       return okEnvelope(created as unknown as TRes);
     }
 
+    if (path.startsWith("media/upload") || path.startsWith("vehicle/upload") || path.startsWith("order/upload")) {
+      const fileObj =
+        body.file && typeof body.file === "object" && !Array.isArray(body.file)
+          ? (body.file as Record<string, unknown>)
+          : undefined;
+      return okEnvelope(
+        {
+          fileUrl: "/images/vehicleImg.png",
+          fileName: String(body.fileName ?? fileObj?.name ?? "uploaded-document.png"),
+          uploadedAt: new Date().toISOString(),
+        } as unknown as TRes
+      );
+    }
+
     // VEHICLE CATEGORIES & TYPES
     if (path.startsWith("vehicle/vehicle-categor")) {
       const id = extractId(path);
@@ -643,14 +657,25 @@ export class MockRestAdapter implements BackendRestAdapter {
 
     if (method === "POST" && (path === "vehicle/vehicle-approval" || path.startsWith("vehicle/vehicle-action/"))) {
       const id = Number(body.vehicleId ?? extractId(path) ?? 503);
+      const rawDecision = String(body.approvalStatus ?? body.action ?? body.status ?? "")
+        .trim()
+        .toUpperCase();
+      let nextApprovalStatus: MockState["vehicles"][number]["approvalStatus"] = "APPROVED";
+      if (rawDecision === "REJECT" || rawDecision === "REJECTED") {
+        nextApprovalStatus = "REJECTED";
+      } else if (rawDecision === "DECLINE" || rawDecision === "DECLINED") {
+        nextApprovalStatus = "DECLINED";
+      } else if (rawDecision === "EDIT_REQUEST" || rawDecision === "EDIT_REQUESTED") {
+        nextApprovalStatus = "EDIT_REQUESTED";
+      }
       state.vehicles = state.vehicles.map((v) =>
         v.vehicleId === id
           ? {
               ...v,
-              approvalStatus:
-                body.action === "REJECT" || body.status === "REJECTED"
-                  ? "REJECTED"
-                  : "APPROVED",
+              approvalStatus: nextApprovalStatus,
+              ...(typeof body.vehicleNumber === "string" && body.vehicleNumber.trim()
+                ? { vehicleNumber: body.vehicleNumber.trim() }
+                : {}),
             }
           : v
       );
@@ -1049,11 +1074,71 @@ export class MockRestAdapter implements BackendRestAdapter {
       }
     }
 
+    if (
+      (method === "POST" || method === "PUT") &&
+      (path === "order/bid-request/cancel" || path.startsWith("order/bid-request/cancel/"))
+    ) {
+      const targetId = extractId(path);
+      const targetBidRequestId = Number(body.bidRequestId ?? targetId ?? 0);
+      const targetSpecId = Number(body.vehicleSpecificationId ?? 0);
+      const targetOrderId = Number(body.orderId ?? 0);
+      const targetBidId = Number(body.bidId ?? 0);
+
+      state.bidRequests = state.bidRequests.map((b) => {
+        const matches =
+          (targetBidRequestId > 0 && b.bidRequestId === targetBidRequestId) ||
+          (targetSpecId > 0 && b.vehicleSpecificationId === targetSpecId) ||
+          (targetOrderId > 0 && b.orderId === targetOrderId);
+        return matches ? { ...b, status: "CANCELLED" } : b;
+      });
+
+      if (targetBidId > 0) {
+        state.bids = state.bids.map((b) =>
+          b.bidId === targetBidId ? { ...b, status: "CANCELLED" } : b
+        );
+      }
+
+      return okEnvelope(
+        {
+          cancelled: true,
+          ...(targetBidRequestId > 0 ? { bidRequestId: targetBidRequestId } : {}),
+          ...(targetOrderId > 0 ? { orderId: targetOrderId } : {}),
+          ...(targetBidId > 0 ? { bidId: targetBidId } : {}),
+        } as unknown as TRes
+      );
+    }
+
+    if (method === "GET" && path.startsWith("order/vehicle-specification")) {
+      const id = extractId(path);
+      const foundBidReq = id
+        ? state.bidRequests.find(
+            (b) => b.vehicleSpecificationId === id || b.bidRequestId === id || b.orderId === id
+          )
+        : undefined;
+      const foundOrder = id
+        ? state.orders.find(
+            (o) =>
+              o.orderId === (foundBidReq?.orderId ?? id) ||
+              (Array.isArray(o.vehicleSpecifications) &&
+                o.vehicleSpecifications.some((vs) => vs.vehicleSpecificationId === id))
+          )
+        : undefined;
+      if (foundBidReq || foundOrder) {
+        return okEnvelope({
+          ...(foundBidReq ?? {}),
+          orderDetail: foundOrder ?? foundBidReq,
+        } as unknown as TRes);
+      }
+      return errEnvelope("NOT_FOUND", "Vehicle specification not found.");
+    }
+
     if (path.startsWith("order/bid-request") || path === "order/requestandorder" || path.startsWith("order/request/")) {
       const id = extractId(path);
       if (method === "GET") {
         if (id) {
-          const found = state.bidRequests.find((b) => b.bidRequestId === id);
+          const found = state.bidRequests.find(
+            (b) => b.bidRequestId === id || b.vehicleSpecificationId === id
+          );
           return found
             ? okEnvelope(found as unknown as TRes)
             : errEnvelope("NOT_FOUND", "Bid request not found.");
@@ -1290,6 +1375,41 @@ export class MockRestAdapter implements BackendRestAdapter {
       }));
       const paged = paginate(rows, query);
       return okEnvelope(paged.data as unknown as TRes, paged.meta);
+    }
+
+    if (path === "order/region-distance") {
+      const pickupObj = (body.pickup ?? {}) as Record<string, unknown>;
+      const deliveryObj = (body.delivery ?? {}) as Record<string, unknown>;
+      const pLat = Number(pickupObj.lat);
+      const pLng = Number(pickupObj.lng);
+      const dLat = Number(deliveryObj.lat);
+      const dLng = Number(deliveryObj.lng);
+
+      let distanceKm = 135;
+      if (
+        Number.isFinite(pLat) &&
+        Number.isFinite(pLng) &&
+        Number.isFinite(dLat) &&
+        Number.isFinite(dLng)
+      ) {
+        const toRad = (deg: number) => (deg * Math.PI) / 180;
+        const dLatRad = toRad(dLat - pLat);
+        const dLngRad = toRad(dLng - pLng);
+        const a =
+          Math.sin(dLatRad / 2) ** 2 +
+          Math.cos(toRad(pLat)) * Math.cos(toRad(dLat)) * Math.sin(dLngRad / 2) ** 2;
+        const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        distanceKm = Math.max(1, Math.round(6371 * c));
+      }
+      const distanceMeters = distanceKm * 1000;
+      const estimatedDurationMinutes = Math.max(15, Math.round((distanceKm / 40) * 60));
+      return okEnvelope(
+        {
+          distanceKm,
+          distanceMeters,
+          estimatedDurationMinutes,
+        } as unknown as TRes
+      );
     }
 
     if (method === "PUT" && path.startsWith("order/extend-expiry-time/")) {
@@ -2132,16 +2252,6 @@ export class MockRestAdapter implements BackendRestAdapter {
       }
       state.rules = { ...state.rules, ...body };
       return okEnvelope(state.rules as unknown as TRes);
-    }
-
-    if (path.startsWith("media/upload") || path.startsWith("vehicle/upload") || path.startsWith("order/upload")) {
-      return okEnvelope(
-        {
-          fileUrl: "/images/vehicleImg.png",
-          fileName: "uploaded-document.png",
-          uploadedAt: new Date().toISOString(),
-        } as unknown as TRes
-      );
     }
 
     // Default graceful mock response for report/sync endpoints

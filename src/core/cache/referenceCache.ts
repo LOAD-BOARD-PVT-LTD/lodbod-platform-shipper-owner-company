@@ -66,10 +66,10 @@ async function getPublicDivisionsCached(
     "GET",
     KIND_TO_PATH[kind]
   );
-  if (!response.success) {
-    return [];
+  if (!response.success || !response.data) {
+    throw new Error(response.error?.message || "Failed to load administrative divisions");
   }
-  return response.data ?? [];
+  return response.data;
 }
 
 export async function getCachedReferenceData(
@@ -77,7 +77,11 @@ export async function getCachedReferenceData(
   accessToken?: string
 ): Promise<unknown> {
   if (kind === "divisions" || kind === "administrative-divisions") {
-    return getPublicDivisionsCached(kind);
+    try {
+      return await getPublicDivisionsCached(kind);
+    } catch {
+      return [];
+    }
   }
 
   let token = accessToken;

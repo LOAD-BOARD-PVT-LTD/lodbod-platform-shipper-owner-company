@@ -117,19 +117,20 @@ export function normalizeRequestOrderRow(
     : null;
   const firstSpec = specArr ? asRecord(specArr[0]) : null;
 
+  const explicitVehicleSpecId = toFiniteNumber(
+    obj.vehicleSpecificationId ??
+      obj.vehicle_specification_id ??
+      firstSpec?.vehicleSpecificationId ??
+      firstSpec?.vehicle_specification_id
+  );
   const vehicleSpecificationId =
-    toFiniteNumber(
-      obj.vehicleSpecificationId ??
-        obj.vehicle_specification_id ??
-        firstSpec?.vehicleSpecificationId ??
-        firstSpec?.vehicle_specification_id
-    ) ??
-    bidRequestId ??
-    orderId;
+    explicitVehicleSpecId ??
+    (bidRequestId > 0 ? bidRequestId : undefined) ??
+    (orderId > 0 ? orderId : 0);
 
   const rowKey =
-    vehicleSpecificationId > 0
-      ? `spec-${vehicleSpecificationId}-${orderId}-${bidRequestId}`
+    explicitVehicleSpecId && explicitVehicleSpecId > 0
+      ? `spec-${explicitVehicleSpecId}-${orderId}-${bidRequestId}`
       : bidRequestId > 0
       ? `req-${bidRequestId}-${fallbackIndex}`
       : orderId > 0

@@ -238,7 +238,9 @@ export function normalizeDriver(raw: unknown): NormalizedDriver {
     licenseExpiry: asOptionalStr(
       o.licenseExpiry ?? o.licenseExpiryDate ?? o.license_expiry ?? o.license_expiry_date
     ),
-    citizenshipNumber: asOptionalStr(u.citizenshipNumber ?? o.citizenshipNumber ?? o.citizenship_number),
+    citizenshipNumber: asOptionalStr(
+      u.citizenshipNumber ?? u.citizenship_number ?? o.citizenshipNumber ?? o.citizenship_number
+    ),
     vehicleOwnerId:
       ownerObj.vehicleOwnerId !== undefined ||
       o.vehicleOwnerId !== undefined ||
@@ -492,7 +494,7 @@ export function normalizePlatformUser(raw: unknown): NormalizedPlatformUser {
   const firstName = asStr(src.firstName ?? src.first_name ?? o.firstName);
   const middleName = asOptionalStr(src.middleName ?? src.middle_name ?? o.middleName);
   const lastName = asStr(src.lastName ?? src.last_name ?? o.lastName);
-  const isApproved = Boolean(src.isApproved ?? o.isApproved ?? o.is_approved ?? false);
+  const isApproved = Boolean(src.isApproved ?? src.is_approved ?? o.isApproved ?? o.is_approved ?? false);
   const accountStatusRaw = asStr(
     src.accountStatus ?? src.account_status ?? o.accountStatus ?? o.account_status ?? o.status
   );
