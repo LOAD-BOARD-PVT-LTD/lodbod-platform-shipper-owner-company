@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   DeleteOutlined,
   EnvironmentOutlined,
@@ -71,6 +71,17 @@ interface VehicleGridRow {
   offerPrice: number;
 }
 
+function formatShipperOptionLabel(s: ShipperDto): string {
+  const company = (s.companyName ?? "").trim();
+  const contact = (s.contactPersonName ?? "").trim();
+  const phone = (s.contactNumber ?? "").trim();
+  const primary =
+    company && contact && company.toLowerCase() !== contact.toLowerCase()
+      ? `${company} — ${contact}`
+      : company || contact || `Shipper #${s.shipperId || s.userId}`;
+  return phone ? `${primary} (${phone})` : primary;
+}
+
 export function OrderTableEntryView() {
   const router = useRouter();
   const userProfile = useAppStore((s) => s.userProfile);
@@ -78,6 +89,8 @@ export function OrderTableEntryView() {
 
   const [vehicleTypes, setVehicleTypes] = useState<VehicleType[]>([]);
   const [shippers, setShippers] = useState<ShipperDto[]>([]);
+  const [shippersLoaded, setShippersLoaded] = useState(false);
+  const shippersLoading = !selfShipperRole && !shippersLoaded;
   const [submitting, setSubmitting] = useState(false);
 
   const [mainRow, setMainRow] = useState<MainTableRow>({
@@ -150,23 +163,28 @@ export function OrderTableEntryView() {
     });
 
     if (!selfShipperRole) {
-      bffFetch<unknown>("reference/shippers").then((res) => {
-        if (!active) return;
-        const list =
-          res.success && res.data
-            ? unwrapList<unknown>(res.data, ["shippers", "items", "data"]).map(normalizeShipper)
-            : [];
-        if (list.length > 0) {
-          setShippers(list);
-        } else {
-          bffProxy<unknown>("auth/shippers").then((r) => {
-            if (!active || !r.success || !r.data) return;
-            setShippers(
-              unwrapList<unknown>(r.data, ["shippers", "items", "data"]).map(normalizeShipper)
-            );
+      bffFetch<unknown>("reference/shippers")
+        .then(async (res) => {
+          if (!active) return;
+          const list =
+            res.success && res.data
+              ? unwrapList<unknown>(res.data, ["shippers", "items", "data"]).map(normalizeShipper)
+              : [];
+          if (list.length > 0) {
+            setShippers(list);
+            return;
+          }
+          const r = await bffProxy<unknown>("users/shipper/list", {
+            query: { page: 1, limit: 200 },
           });
-        }
-      });
+          if (!active || !r.success || !r.data) return;
+          setShippers(
+            unwrapList<unknown>(r.data, ["shippers", "items", "data"]).map(normalizeShipper)
+          );
+        })
+        .finally(() => {
+          if (active) setShippersLoaded(true);
+        });
     }
 
     return () => {
@@ -305,6 +323,21 @@ export function OrderTableEntryView() {
     }
   };
 
+  const shipperOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const options: Array<{ value: string; label: string }> = [];
+    for (const s of shippers) {
+      const contact = (s.contactNumber ?? "").trim();
+      if (!contact || seen.has(contact)) continue;
+      seen.add(contact);
+      options.push({
+        value: contact,
+        label: formatShipperOptionLabel(s),
+      });
+    }
+    return options;
+  }, [shippers]);
+
   // Exact 17-column Shipment / Location table matching live test.lodbod.com & OrderByTable.tsx
   const commonColumns: ColumnsType<MainTableRow> = [
     ...(selfShipperRole
@@ -317,15 +350,16 @@ export function OrderTableEntryView() {
             render: (_: unknown, record: MainTableRow) => (
               <Select
                 showSearch
+                loading={shippersLoading}
                 style={{ width: "100%" }}
                 placeholder="Select shipper"
                 optionFilterProp="label"
+                notFoundContent={
+                  shippersLoading ? "Loading shippers..." : "No shippers found"
+                }
                 value={record.shipperContact || undefined}
                 onChange={(val) => updateMainRow("shipperContact", val)}
-                options={shippers.map((s) => ({
-                  value: s.contactNumber,
-                  label: `${s.companyName || s.contactPersonName} (${s.contactNumber})`,
-                }))}
+                options={shipperOptions}
               />
             ),
           },

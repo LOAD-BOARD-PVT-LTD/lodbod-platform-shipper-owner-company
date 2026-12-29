@@ -106,6 +106,7 @@ import { PrivacyPolicyView } from "@/features/shared/components/PrivacyPolicyVie
 import { StatusTag } from "@/features/shared/components/StatusTag";
 import { exportRowsToExcel } from "@/features/shared/utils/exportExcel";
 import { AccessRestrictedCard } from "@/features/users-roles/AccessRestrictedCard";
+import { normalizeShipper } from "@/features/users-roles/normalizers";
 
 const globalForMock = globalThis as Record<string, unknown>;
 
@@ -338,6 +339,124 @@ describe("Domain 10: Shared Components, Dates, Excel, ReferenceCache, Store, SSR
         expect(res).toEqual([]);
       }
       expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("loads shippers from users/shipper/list, unwraps nested Rust payload, and avoids caching empty failures", async () => {
+      process.env.BACKEND_DRIVER = "rust";
+      process.env.RUST_API_BASE_URL = "https://lodbodtestapi.dipinmainali.com.np";
+      const liveShipper = {
+        accountStatus: "CREATED",
+        companyName: null,
+        contactNumber: "9863454545",
+        email: "xahilix877@konceptuel.com",
+        firstName: "Test",
+        isApproved: true,
+        lastName: "test",
+        shipperCategory: "INDIVIDUAL",
+        shipperId: 3,
+        userId: 10,
+      };
+
+      const fetchMock = vi
+        .fn()
+        // First attempt: both users/shipper/list and auth/shippers fail -> returns [] and must NOT cache
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ success: false, message: "Upstream busy" }), {
+            status: 500,
+            headers: { "content-type": "application/json" },
+          })
+        )
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ success: false, message: "Not Found" }), {
+            status: 404,
+            headers: { "content-type": "application/json" },
+          })
+        )
+        // Second attempt: users/shipper/list returns live nested Rust shape
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              success: true,
+              message: "Shippers fetched",
+              error: null,
+              data: { data: [liveShipper] },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        );
+      vi.stubGlobal("fetch", fetchMock);
+
+      const first = await getCachedReferenceData("shippers", "tok-shipper-live-1");
+      expect(first).toEqual([]);
+
+      const second = await getCachedReferenceData("shippers", "tok-shipper-live-1");
+      expect(second).toEqual([liveShipper]);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      const thirdCallUrl = String(fetchMock.mock.calls[2][0]);
+      expect(thirdCallUrl).toContain("/users/shipper/list");
+      expect(thirdCallUrl).toContain("page=1");
+      expect(thirdCallUrl).toContain("limit=200");
+
+      // Third call should hit warm cache
+      const third = await getCachedReferenceData("shippers", "tok-shipper-live-1");
+      expect(third).toEqual([liveShipper]);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    });
+
+    it("falls back to auth/shippers when users/shipper/list fails", async () => {
+      process.env.BACKEND_DRIVER = "rust";
+      process.env.RUST_API_BASE_URL = "https://lodbodtestapi.dipinmainali.com.np";
+      const fallbackShipper = {
+        shipperId: 2,
+        userId: 9,
+        firstName: "kumar",
+        lastName: "bahadur",
+        companyName: null,
+        contactNumber: "9888888888",
+        shipperCategory: "INDIVIDUAL",
+      };
+
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ success: false, message: "Not Found" }), {
+            status: 404,
+            headers: { "content-type": "application/json" },
+          })
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({ success: true, data: [fallbackShipper] }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        );
+      vi.stubGlobal("fetch", fetchMock);
+
+      const res = await getCachedReferenceData("shippers", "tok-shipper-fallback-2");
+      expect(res).toEqual([fallbackShipper]);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(String(fetchMock.mock.calls[0][0])).toContain("/users/shipper/list");
+      expect(String(fetchMock.mock.calls[1][0])).toContain("/auth/shippers");
+    });
+
+    it("normalizes live Rust individual shipper payload with null companyName cleanly", () => {
+      const normalized = normalizeShipper({
+        accountStatus: "CREATED",
+        companyName: null,
+        contactNumber: "9863454545",
+        email: "xahilix877@konceptuel.com",
+        firstName: "Test",
+        isApproved: true,
+        lastName: "test",
+        shipperCategory: "INDIVIDUAL",
+        shipperId: 3,
+        userId: 10,
+      });
+      expect(normalized.shipperId).toBe(3);
+      expect(normalized.userId).toBe(10);
+      expect(normalized.contactPersonName).toBe("Test test");
+      expect(normalized.companyName).toBe("Test test");
+      expect(normalized.contactNumber).toBe("9863454545");
     });
 
     it("validates auth, schema, JSON body, and calls revalidateTag on /api/bff/revalidate", async () => {

@@ -132,6 +132,17 @@ function parseLocationOptions(raw: unknown, idField: "pickupLocationId" | "deliv
   return out;
 }
 
+function formatShipperOptionLabel(s: ShipperDto): string {
+  const company = (s.companyName ?? "").trim();
+  const contact = (s.contactPersonName ?? "").trim();
+  const phone = (s.contactNumber ?? "").trim();
+  const primary =
+    company && contact && company.toLowerCase() !== contact.toLowerCase()
+      ? `${company} — ${contact}`
+      : company || contact || `Shipper #${s.shipperId || s.userId}`;
+  return phone ? `${primary} (${phone})` : primary;
+}
+
 function asRec(v: unknown): Record<string, unknown> | null {
   return v && typeof v === "object" && !Array.isArray(v)
     ? (v as Record<string, unknown>)
@@ -156,6 +167,8 @@ export function OrderCreateWizard({
   const [units, setUnits] = useState<UnitOption[]>(initialUnits);
   const [vehicleTypes, setVehicleTypes] = useState<VehicleType[]>(initialVehicleTypes);
   const [shippers, setShippers] = useState<ShipperDto[]>([]);
+  const [shippersLoaded, setShippersLoaded] = useState(false);
+  const shippersLoading = showShipperSelector && !shippersLoaded;
   const [selectedShipperId, setSelectedShipperId] = useState<number | undefined>(undefined);
   const [savedPickupLocations, setSavedPickupLocations] = useState<SavedLocationOption[]>([]);
   const [savedDeliveryLocations, setSavedDeliveryLocations] = useState<SavedLocationOption[]>([]);
@@ -280,23 +293,28 @@ export function OrderCreateWizard({
     });
 
     if (showShipperSelector) {
-      bffFetch<unknown>("reference/shippers").then((res) => {
-        if (!active) return;
-        const list =
-          res.success && res.data
-            ? unwrapList<unknown>(res.data, ["shippers", "items", "data"]).map(normalizeShipper)
-            : [];
-        if (list.length > 0) {
-          setShippers(list);
-        } else {
-          bffProxy<unknown>("auth/shippers").then((r) => {
-            if (!active || !r.success || !r.data) return;
-            setShippers(
-              unwrapList<unknown>(r.data, ["shippers", "items", "data"]).map(normalizeShipper)
-            );
+      bffFetch<unknown>("reference/shippers")
+        .then(async (res) => {
+          if (!active) return;
+          const list =
+            res.success && res.data
+              ? unwrapList<unknown>(res.data, ["shippers", "items", "data"]).map(normalizeShipper)
+              : [];
+          if (list.length > 0) {
+            setShippers(list);
+            return;
+          }
+          const r = await bffProxy<unknown>("users/shipper/list", {
+            query: { page: 1, limit: 200 },
           });
-        }
-      });
+          if (!active || !r.success || !r.data) return;
+          setShippers(
+            unwrapList<unknown>(r.data, ["shippers", "items", "data"]).map(normalizeShipper)
+          );
+        })
+        .finally(() => {
+          if (active) setShippersLoaded(true);
+        });
     }
 
     return () => {
@@ -510,6 +528,21 @@ export function OrderCreateWizard({
     const meters = haversineMeters(pickupCoord, deliveryCoord);
     return Math.max(1, Math.round(meters / 1000));
   }, [pickupCoord, deliveryCoord]);
+
+  const shipperOptions = useMemo(() => {
+    const seen = new Set<number>();
+    const options: Array<{ value: number; label: string }> = [];
+    for (const s of shippers) {
+      const value = s.userId || s.shipperId;
+      if (!value || seen.has(value)) continue;
+      seen.add(value);
+      options.push({
+        value,
+        label: formatShipperOptionLabel(s),
+      });
+    }
+    return options;
+  }, [shippers]);
 
   const selectedUnitName = useMemo(
     () => units.find((u) => u.unitId === unitId)?.name ?? "Ton",
@@ -1217,14 +1250,15 @@ export function OrderCreateWizard({
                       <Select
                         showSearch
                         allowClear
+                        loading={shippersLoading}
                         placeholder="Select shipper"
                         optionFilterProp="label"
+                        notFoundContent={
+                          shippersLoading ? "Loading shippers..." : "No shippers found"
+                        }
                         value={selectedShipperId}
                         onChange={(v) => setSelectedShipperId(v)}
-                        options={shippers.map((s) => ({
-                          value: s.userId,
-                          label: `${s.companyName || s.contactPersonName} (${s.contactNumber})`,
-                        }))}
+                        options={shipperOptions}
                       />
                     </Form.Item>
                   </Col>

@@ -26,8 +26,25 @@ const KIND_TO_PATH: Record<ReferenceKind, string> = {
   "insurance-companies": "vehicle/insurance-company",
   "policy-types": "vehicle/policy-types",
   sthaniya: "vehicle/sthaniya",
-  shippers: "auth/shippers",
+  shippers: "users/shipper/list",
 };
+
+function unwrapShipperArray(payload: unknown): unknown[] {
+  if (Array.isArray(payload)) return payload;
+  if (payload && typeof payload === "object") {
+    const obj = payload as Record<string, unknown>;
+    for (const key of ["shippers", "items", "rows", "data", "list", "results"]) {
+      if (Array.isArray(obj[key])) return obj[key] as unknown[];
+    }
+    if (obj.data && typeof obj.data === "object" && !Array.isArray(obj.data)) {
+      const inner = obj.data as Record<string, unknown>;
+      for (const key of ["shippers", "items", "rows", "data", "list", "results"]) {
+        if (Array.isArray(inner[key])) return inner[key] as unknown[];
+      }
+    }
+  }
+  return [];
+}
 
 const AUTH_REQUIRED_KINDS = new Set<ReferenceKind>(["shippers"]);
 
@@ -125,6 +142,47 @@ export async function getCachedReferenceData(
   }
 
   const adapter = getRestAdapter();
+
+  if (kind === "shippers") {
+    const primary = await adapter.request<undefined, unknown>(
+      "GET",
+      KIND_TO_PATH.shippers,
+      {
+        query: { page: 1, limit: 200 },
+        ...(token ? { ctx: { accessToken: token } } : {}),
+      }
+    );
+    let shippers = primary.success ? unwrapShipperArray(primary.data) : [];
+
+    if (!primary.success || shippers.length === 0) {
+      const fallback = await adapter.request<undefined, unknown>(
+        "GET",
+        "auth/shippers",
+        {
+          ...(token ? { ctx: { accessToken: token } } : {}),
+        }
+      );
+      if (fallback.success) {
+        const fallbackList = unwrapShipperArray(fallback.data);
+        if (fallbackList.length > 0) {
+          shippers = fallbackList;
+        }
+      }
+    }
+
+    // Do not cache empty results so transient failures or newly created shippers recover immediately.
+    if (shippers.length === 0) {
+      return [];
+    }
+
+    if (cache.size >= MAX_REF_CACHE_ENTRIES) {
+      const firstKey = cache.keys().next().value;
+      if (firstKey !== undefined) cache.delete(firstKey);
+    }
+    cache.set(cacheKey, { data: shippers, expiresAt: Date.now() + REF_TTL_MS });
+    return shippers;
+  }
+
   const path = KIND_TO_PATH[kind];
   const response = await adapter.request<undefined, unknown>("GET", path, {
     ...(token ? { ctx: { accessToken: token } } : {}),
