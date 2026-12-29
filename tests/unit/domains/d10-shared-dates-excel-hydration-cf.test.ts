@@ -648,6 +648,9 @@ describe("Domain 10: Shared Components, Dates, Excel, ReferenceCache, Store, SSR
         main: string;
         compatibility_date: string;
         compatibility_flags: string[];
+        workers_dev?: boolean;
+        preview_urls?: boolean;
+        keep_vars?: boolean;
         assets: { directory: string; binding: string };
         services: Array<{ binding: string; service: string }>;
         images: { binding: string };
@@ -660,6 +663,9 @@ describe("Domain 10: Shared Components, Dates, Excel, ReferenceCache, Store, SSR
       expect(parsed.compatibility_flags).toEqual(
         expect.arrayContaining(["nodejs_compat", "global_fetch_strictly_public"])
       );
+      expect(parsed.workers_dev).toBe(true);
+      expect(parsed.preview_urls).toBe(true);
+      expect(parsed.keep_vars).toBe(true);
       expect(parsed.assets).toEqual({
         directory: ".open-next/assets",
         binding: "ASSETS",
@@ -688,7 +694,8 @@ describe("Domain 10: Shared Components, Dates, Excel, ReferenceCache, Store, SSR
       expect(nextCfgSrc).toMatch(/output:\s*["']standalone["']/);
       expect(nextCfgSrc).toMatch(/unoptimized:\s*true/);
       expect(nextCfgSrc).toMatch(/poweredByHeader:\s*false/);
-      expect(nextCfgSrc).toMatch(/cacheComponents:\s*true/);
+      expect(nextCfgSrc).not.toMatch(/^\s*cacheComponents:\s*true/m);
+      expect(nextCfgSrc).not.toMatch(/^\s*partialPrefetching:\s*true/m);
     });
 
     it("preserves AGENTS.md Next.js markers, .gitignore exclusions, and POSTMAN_BASE_URL invariant", () => {

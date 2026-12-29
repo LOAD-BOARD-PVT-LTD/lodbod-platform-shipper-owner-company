@@ -1,4 +1,3 @@
-import { cacheLife, cacheTag } from "next/cache";
 import { getActiveBackendDriver, getRestAdapter } from "@/core/adapters/factory";
 import { getAuthenticatedBffContext } from "@/core/auth/bffSessionHelper";
 
@@ -33,6 +32,7 @@ const KIND_TO_PATH: Record<ReferenceKind, string> = {
 const AUTH_REQUIRED_KINDS = new Set<ReferenceKind>(["shippers"]);
 
 const REF_TTL_MS = 5 * 60 * 1000;
+const DIVISIONS_TTL_MS = 60 * 60 * 1000;
 const MAX_REF_CACHE_ENTRIES = 64;
 
 const globalForRefCache = globalThis as unknown as {
@@ -57,9 +57,13 @@ export function isAuthRequiredReferenceKind(kind: ReferenceKind): boolean {
 async function getPublicDivisionsCached(
   kind: "divisions" | "administrative-divisions"
 ): Promise<unknown> {
-  "use cache";
-  cacheLife("hours");
-  cacheTag("ref:all", referenceTagFor(kind));
+  const driver = getActiveBackendDriver();
+  const cache = getRefMemoryCache();
+  const cacheKey = `${driver}:${kind}`;
+  const hit = cache.get(cacheKey);
+  if (hit && hit.expiresAt > Date.now()) {
+    return hit.data;
+  }
 
   const adapter = getRestAdapter();
   const response = await adapter.request<undefined, unknown>(
@@ -69,6 +73,15 @@ async function getPublicDivisionsCached(
   if (!response.success || !response.data) {
     throw new Error(response.error?.message || "Failed to load administrative divisions");
   }
+
+  if (cache.size >= MAX_REF_CACHE_ENTRIES) {
+    const firstKey = cache.keys().next().value;
+    if (firstKey !== undefined) cache.delete(firstKey);
+  }
+  cache.set(cacheKey, {
+    data: response.data,
+    expiresAt: Date.now() + DIVISIONS_TTL_MS,
+  });
   return response.data;
 }
 
