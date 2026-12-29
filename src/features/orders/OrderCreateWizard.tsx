@@ -53,8 +53,9 @@ import MapCanvas, { haversineMeters } from "@/features/shared/components/MapCanv
 import NepaliDateInput from "@/features/shared/components/NepaliDateInput";
 import PageHeader from "@/features/shared/components/PageHeader";
 import { bffFetch, bffProxy } from "@/features/shared/utils/bffClient";
+import { useUnsavedChangesGuard } from "@/features/shared/hooks/useUnsavedChangesGuard";
 import { normalizeShipper } from "@/features/users-roles/normalizers";
-import { unwrapList } from "@/features/users-roles/utils";
+import { unwrapList } from "@/features/shared/utils/dataUtils";
 import { SHIPMENT_MATERIALS, SHIPMENT_NATURES, formatNpr } from "./constants";
 
 export interface OrderCreateWizardProps {
@@ -207,6 +208,10 @@ export function OrderCreateWizard({
   // Step 2 & 3: Vehicle Specifications
   const [specs, setSpecs] = useState<VehicleSpecRow[]>([]);
   const [approvalPendingMode, setApprovalPendingMode] = useState(false);
+
+  useUnsavedChangesGuard(
+    (vehicleEntries.length > 0 || specs.length > 0) && !submitting && !savingDraft
+  );
 
   // Load reference data on mount
   useEffect(() => {

@@ -22,7 +22,7 @@ import { color } from "@/core/theme/tokens";
 import ConfirmModal from "@/features/shared/components/ConfirmModal";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
-import { unwrapList } from "@/features/users-roles/utils";
+import { unwrapList } from "@/features/shared/utils/dataUtils";
 import { fleetApi } from "../../api/fleetApi";
 import {
   normalizeShiftRequest,

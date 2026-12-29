@@ -7,7 +7,7 @@ import type { ColumnsType } from "antd/es/table";
 import dayjs from "dayjs";
 import { appMessage as message } from "@/core/theme/feedback";
 import { bffProxy } from "@/features/shared/utils/bffClient";
-import { formatDateTime, unwrapList } from "@/features/users-roles/utils";
+import { formatDateTime, unwrapList } from "@/features/shared/utils/dataUtils";
 import ReportTableShell, { type ReportFilterState } from "./ReportTableShell";
 
 interface AuditLogRow {

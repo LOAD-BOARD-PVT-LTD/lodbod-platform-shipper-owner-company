@@ -1,8 +1,9 @@
 "use client";
 
 import "@ant-design/v5-patch-for-react-19";
-import React, { useSyncExternalStore } from "react";
+import React, { useEffect, useSyncExternalStore } from "react";
 import { App, ConfigProvider } from "antd";
+import { installGlobalErrorListeners } from "@/core/observability/errorReporter";
 import { color, elevation, typography } from "./tokens";
 import { AntdFeedbackBridge } from "./feedback";
 
@@ -17,21 +18,46 @@ export function ThemeRegistry({ children }: { children: React.ReactNode }) {
     getServerSnapshot
   );
 
+  useEffect(() => {
+    return installGlobalErrorListeners();
+  }, []);
+
   if (!mounted) {
     return (
       <div
+        role="status"
+        aria-live="polite"
         style={{
           minHeight: "100vh",
           background: color.LIGHT,
           display: "flex",
+          flexDirection: "column",
           alignItems: "center",
           justifyContent: "center",
+          gap: 12,
           color: color.TEXT,
           fontSize: 14,
           fontFamily: "var(--font-jakarta), var(--font-inter), sans-serif",
         }}
       >
-        Loading LODBOD...
+        <div
+          style={{
+            width: 36,
+            height: 36,
+            borderRadius: 10,
+            background: color.PRIMARY,
+            color: "#FFFFFF",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            fontWeight: 800,
+            fontSize: 18,
+            letterSpacing: "-0.04em",
+          }}
+        >
+          L
+        </div>
+        <span style={{ fontWeight: 600, color: color.TEXT_COLOR }}>Loading LODBOD…</span>
       </div>
     );
   }

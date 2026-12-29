@@ -30,7 +30,7 @@ test.describe("Gate 2 & Wave 3 E2E Regressions", () => {
     ]);
     const loginRedirects: number[] = [];
     page.on("response", (res) => {
-      if (res.status() >= 300 && res.status() < 400) {
+      if (res.status() >= 300 && res.status() < 400 && res.status() !== 304) {
         loginRedirects.push(res.status());
       }
     });

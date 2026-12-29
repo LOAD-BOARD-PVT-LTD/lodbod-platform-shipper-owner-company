@@ -22,7 +22,7 @@ import { useAppStore } from "@/core/store/useAppStore";
 import { appMessage as message } from "@/core/theme/feedback";
 import { color } from "@/core/theme/tokens";
 import PageHeader from "@/features/shared/components/PageHeader";
-import { unwrapList } from "@/features/users-roles/utils";
+import { unwrapList } from "@/features/shared/utils/dataUtils";
 import { fleetApi } from "../../api/fleetApi";
 import { normalizeVehicleCategory, normalizeVehicleType } from "../../api/fleetNormalizers";
 import AccessRestrictedCard from "../AccessRestrictedCard";

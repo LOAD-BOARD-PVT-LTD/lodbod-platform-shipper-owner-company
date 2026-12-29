@@ -21,7 +21,7 @@ import { appMessage as message } from "@/core/theme/feedback";
 import { normalizeVehicleType } from "@/features/fleet/api/fleetNormalizers";
 import PageHeader from "@/features/shared/components/PageHeader";
 import { bffFetch, bffProxy } from "@/features/shared/utils/bffClient";
-import { unwrapList } from "@/features/users-roles/utils";
+import { unwrapList } from "@/features/shared/utils/dataUtils";
 import RichTextEditor from "./RichTextEditor";
 
 const VARIABLE_TAGS = [

@@ -10,7 +10,7 @@ import { normalizeVehicle, normalizeVehicleLocation } from "@/features/fleet/api
 import { convertAdToBs } from "@/features/shared/components/NepaliDateInput";
 import StatusTag from "@/features/shared/components/StatusTag";
 import { bffProxy } from "@/features/shared/utils/bffClient";
-import { formatDateOnly, unwrapList } from "@/features/users-roles/utils";
+import { formatDateOnly, unwrapList } from "@/features/shared/utils/dataUtils";
 import ReportTableShell, { type ReportFilterState } from "./ReportTableShell";
 
 export type StandardReportKind =

@@ -1,18 +1,18 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import React, { useEffect, useState } from "react";
-import { Button, Card, Col, Modal, Row, Space, Typography } from "antd";
+import { Button, Card, Col, Modal, Row, Skeleton, Space, Typography } from "antd";
 import { CarOutlined, TrophyOutlined, UserOutlined } from "@ant-design/icons";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Bar } from "react-chartjs-2";
 import type { BootstrapPayload } from "@/core/contracts/auth";
 import type { DashboardSummaryDto } from "@/core/contracts/domain";
 import { color, elevation } from "@/core/theme/tokens";
 import ChartCard from "@/features/shared/components/ChartCard";
 import MapCanvas from "@/features/shared/components/MapCanvas";
+import WidgetErrorBoundary from "@/features/shared/components/WidgetErrorBoundary";
 import AnnouncementsPanel from "./AnnouncementsPanel";
-import { ensureChartsRegistered } from "./chartSetup";
 import {
   NoOfVehiclesCard,
   OnTimeDeliveryRateCard,
@@ -21,7 +21,14 @@ import KpiCardGrid from "./KpiCardGrid";
 import OngoingTripsTable from "./OngoingTripsTable";
 import RecentOrdersTable from "./RecentOrdersTable";
 
-ensureChartsRegistered();
+const VehicleOwnerEarningsCard = dynamic(
+  () => import("./VehicleOwnerCharts").then((m) => m.VehicleOwnerEarningsCard),
+  { ssr: false, loading: () => <Skeleton active paragraph={{ rows: 6 }} /> }
+);
+const VehicleOwnerUtilizationCard = dynamic(
+  () => import("./VehicleOwnerCharts").then((m) => m.VehicleOwnerUtilizationCard),
+  { ssr: false, loading: () => <Skeleton active paragraph={{ rows: 6 }} /> }
+);
 
 export function VehicleOwnerDashboard({
   bootstrap,
@@ -68,30 +75,6 @@ export function VehicleOwnerDashboard({
   };
 
   const hasChartSeries = summary.chartSeries.labels.length > 0;
-
-  const earningsChartData = {
-    labels: summary.chartSeries.labels,
-    datasets: [
-      {
-        label: "Monthly Earnings (NPR)",
-        data: summary.chartSeries.revenue,
-        backgroundColor: color.PRIMARY,
-        borderRadius: 6,
-      },
-    ],
-  };
-
-  const utilizationChartData = {
-    labels: summary.chartSeries.labels,
-    datasets: [
-      {
-        label: "Completed Trips",
-        data: summary.chartSeries.trips,
-        backgroundColor: color.SUCCESS,
-        borderRadius: 6,
-      },
-    ],
-  };
 
   const pendingLoads = summary.recentOrders.filter(
     (o) => o.status === "BIDDING" || o.status === "NEW"
@@ -205,41 +188,27 @@ export function VehicleOwnerDashboard({
         {hasChartSeries ? (
           <>
             <Col xs={24} lg={14}>
-              <ChartCard title="Fleet Earnings" subtitle="Monthly freight revenue (NPR)">
-                <div style={{ height: 260 }}>
-                  <Bar
-                    data={earningsChartData}
-                    options={{
-                      responsive: true,
-                      maintainAspectRatio: false,
-                      plugins: { legend: { position: "bottom" } },
-                    }}
-                  />
-                </div>
-              </ChartCard>
+              <WidgetErrorBoundary title="Fleet Earnings">
+                <VehicleOwnerEarningsCard summary={summary} />
+              </WidgetErrorBoundary>
             </Col>
             <Col xs={24} lg={10}>
-              <ChartCard title="Fleet Utilization" subtitle="Trips fulfilled per month">
-                <div style={{ height: 260 }}>
-                  <Bar
-                    data={utilizationChartData}
-                    options={{
-                      responsive: true,
-                      maintainAspectRatio: false,
-                      plugins: { legend: { position: "bottom" } },
-                    }}
-                  />
-                </div>
-              </ChartCard>
+              <WidgetErrorBoundary title="Fleet Utilization">
+                <VehicleOwnerUtilizationCard summary={summary} />
+              </WidgetErrorBoundary>
             </Col>
           </>
         ) : (
           <>
             <Col xs={24} lg={12}>
-              <NoOfVehiclesCard summary={summary} />
+              <WidgetErrorBoundary title="Vehicles Overview">
+                <NoOfVehiclesCard summary={summary} />
+              </WidgetErrorBoundary>
             </Col>
             <Col xs={24} lg={12}>
-              <OnTimeDeliveryRateCard summary={summary} />
+              <WidgetErrorBoundary title="On-Time Delivery Rate">
+                <OnTimeDeliveryRateCard summary={summary} />
+              </WidgetErrorBoundary>
             </Col>
           </>
         )}
@@ -247,49 +216,57 @@ export function VehicleOwnerDashboard({
 
       <Row gutter={[16, 16]} style={{ marginTop: 20 }}>
         <Col xs={24} lg={16}>
-          <ChartCard
-            title="Vehicle Locations"
-            subtitle={`${summary.vehicleLocations.length} fleet units tracked`}
-            extra={
-              <Link
-                href="/live-tracking"
-                style={{ color: color.PRIMARY, fontWeight: 600, fontSize: 13 }}
-              >
-                Open Live Tracking
-              </Link>
-            }
-          >
-            <MapCanvas
-              vehicles={summary.vehicleLocations}
-              tileUrl={bootstrap.runtimeConfig.tileUrl}
-              height={340}
-              zoom={7}
-            />
-          </ChartCard>
+          <WidgetErrorBoundary title="Vehicle Locations">
+            <ChartCard
+              title="Vehicle Locations"
+              subtitle={`${summary.vehicleLocations.length} fleet units tracked`}
+              extra={
+                <Link
+                  href="/live-tracking"
+                  style={{ color: color.PRIMARY, fontWeight: 600, fontSize: 13 }}
+                >
+                  Open Live Tracking
+                </Link>
+              }
+            >
+              <MapCanvas
+                vehicles={summary.vehicleLocations}
+                tileUrl={bootstrap.runtimeConfig.tileUrl}
+                height={340}
+                zoom={7}
+              />
+            </ChartCard>
+          </WidgetErrorBoundary>
         </Col>
         <Col xs={24} lg={8}>
-          <AnnouncementsPanel announcements={summary.announcements} />
+          <WidgetErrorBoundary title="Announcements">
+            <AnnouncementsPanel announcements={summary.announcements} />
+          </WidgetErrorBoundary>
         </Col>
       </Row>
 
-      <OngoingTripsTable trips={summary.ongoingTrips} />
+      <WidgetErrorBoundary title="Ongoing Trips">
+        <OngoingTripsTable trips={summary.ongoingTrips} />
+      </WidgetErrorBoundary>
 
-      <Card
-        title="Pending Load Bids & Open Requests"
-        extra={
-          <Link href="/orders">
-            <Button type="link" style={{ paddingInline: 0, fontWeight: 600 }}>
-              Go to Bids
-            </Button>
-          </Link>
-        }
-        style={{ marginTop: 20, borderRadius: 12, borderColor: color.BORDER_GREY }}
-      >
-        <RecentOrdersTable
-          orders={pendingLoads.length > 0 ? pendingLoads : summary.recentOrders}
-          title="Available & Active Load Orders"
-        />
-      </Card>
+      <WidgetErrorBoundary title="Pending Load Bids">
+        <Card
+          title="Pending Load Bids & Open Requests"
+          extra={
+            <Link href="/orders">
+              <Button type="link" style={{ paddingInline: 0, fontWeight: 600 }}>
+                Go to Bids
+              </Button>
+            </Link>
+          }
+          style={{ marginTop: 20, borderRadius: 12, borderColor: color.BORDER_GREY }}
+        >
+          <RecentOrdersTable
+            orders={pendingLoads.length > 0 ? pendingLoads : summary.recentOrders}
+            title="Available & Active Load Orders"
+          />
+        </Card>
+      </WidgetErrorBoundary>
 
       <Modal
         title="Vehicle Onboarding Pending"

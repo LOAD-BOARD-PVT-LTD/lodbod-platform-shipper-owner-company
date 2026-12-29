@@ -7,7 +7,7 @@ import {
   normalizeVehicleLocation,
 } from "@/features/fleet/api/fleetNormalizers";
 import { extractListTotal } from "@/features/orders/orderUtils";
-import { unwrapList } from "@/features/users-roles/utils";
+import { unwrapList } from "@/features/shared/utils/dataUtils";
 
 async function resolveTripLabelsBatch(trips: TripDto[]): Promise<TripDto[]> {
   if (!trips.length) return [];

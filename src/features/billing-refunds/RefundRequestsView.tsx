@@ -13,7 +13,7 @@ import DataTable from "@/features/shared/components/DataTable";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
 import { bffProxy } from "@/features/shared/utils/bffClient";
-import { formatDateOnly, formatDateTime, unwrapList } from "@/features/users-roles/utils";
+import { formatDateOnly, formatDateTime, unwrapList } from "@/features/shared/utils/dataUtils";
 
 type RefundTab = "TRANSACTION_CANCELLATION" | "SUBSCRIPTION_CANCELLATION" | "POINT_REFUND";
 

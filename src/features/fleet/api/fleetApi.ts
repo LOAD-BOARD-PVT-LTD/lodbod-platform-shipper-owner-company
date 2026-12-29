@@ -15,7 +15,7 @@ import type {
   VirtualCheckpointDto,
 } from "@/core/contracts/domain";
 import { bffFetch, bffProxy } from "@/features/shared/utils/bffClient";
-import { unwrapList } from "@/features/users-roles/utils";
+import { unwrapList } from "@/features/shared/utils/dataUtils";
 import { normalizeCheckpoint } from "./fleetNormalizers";
 
 export interface ListQuery {

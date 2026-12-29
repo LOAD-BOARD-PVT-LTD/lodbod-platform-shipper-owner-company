@@ -21,7 +21,7 @@ import { convertAdToBs } from "@/features/shared/components/NepaliDateInput";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
 import { bffProxy } from "@/features/shared/utils/bffClient";
-import { unwrapList } from "@/features/users-roles/utils";
+import { unwrapList } from "@/features/shared/utils/dataUtils";
 import { downloadRowsAsCsv } from "./ReportTableShell";
 
 interface CalendarOrderItem {

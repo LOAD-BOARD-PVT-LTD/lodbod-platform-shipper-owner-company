@@ -37,7 +37,7 @@ import NepaliDateInput from "@/features/shared/components/NepaliDateInput";
 import PageHeader from "@/features/shared/components/PageHeader";
 import { bffFetch, bffProxy } from "@/features/shared/utils/bffClient";
 import { normalizeShipper } from "@/features/users-roles/normalizers";
-import { unwrapList } from "@/features/users-roles/utils";
+import { unwrapList } from "@/features/shared/utils/dataUtils";
 import { SHIPMENT_MATERIALS, SHIPMENT_NATURES } from "./constants";
 
 interface MainTableRow {

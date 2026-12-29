@@ -28,7 +28,7 @@ import MapCanvas from "@/features/shared/components/MapCanvas";
 import NepaliDateInput from "@/features/shared/components/NepaliDateInput";
 import PageHeader from "@/features/shared/components/PageHeader";
 import { normalizeDriver } from "@/features/users-roles/normalizers";
-import { unwrapList } from "@/features/users-roles/utils";
+import { unwrapList } from "@/features/shared/utils/dataUtils";
 import { fleetApi } from "../../api/fleetApi";
 import { normalizeTrip, normalizeVehicle } from "../../api/fleetNormalizers";
 import AccessRestrictedCard from "../AccessRestrictedCard";

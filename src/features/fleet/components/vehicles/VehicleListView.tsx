@@ -33,12 +33,13 @@ import { color } from "@/core/theme/tokens";
 import { appMessage as message } from "@/core/theme/feedback";
 import ConfirmModal from "@/features/shared/components/ConfirmModal";
 import DataTable from "@/features/shared/components/DataTable";
+import { useDebouncedValue } from "@/features/shared/hooks/useDebouncedValue";
 import FilterDrawer from "@/features/shared/components/FilterDrawer";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
 import { exportRowsToExcel } from "@/features/shared/utils/exportExcel";
 import { normalizeDriver, normalizeVehicleOwner } from "@/features/users-roles/normalizers";
-import { unwrapList } from "@/features/users-roles/utils";
+import { unwrapList } from "@/features/shared/utils/dataUtils";
 import { fleetApi } from "../../api/fleetApi";
 import { normalizeVehicle, type NormalizedVehicle } from "../../api/fleetNormalizers";
 import { formatDualDate, getExpiryHealth } from "../../utils/plateNumber";
@@ -54,6 +55,7 @@ export function VehicleListView() {
   const [owners, setOwners] = useState<VehicleOwnerDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  const debouncedSearch = useDebouncedValue(search, 350);
   const [filterOpen, setFilterOpen] = useState(false);
 
   const [draftFilters, setDraftFilters] = useState<{
@@ -182,7 +184,7 @@ export function VehicleListView() {
   }, [fetchVehiclesBundle, activeTab, appliedFilters]);
 
   const filteredVehicles = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = debouncedSearch.trim().toLowerCase();
     return vehicles.filter((v) => {
       if (activeTab === "contract_vehicles" && !v.isContractVehicle) return false;
       if (appliedFilters.plateType && v.plateType !== appliedFilters.plateType) return false;
@@ -201,7 +203,7 @@ export function VehicleListView() {
         (v.gpsId ?? "").toLowerCase().includes(q)
       );
     });
-  }, [vehicles, activeTab, appliedFilters, search]);
+  }, [vehicles, activeTab, appliedFilters, debouncedSearch]);
 
   const handleOpenDriverModal = async (vehicle: NormalizedVehicle) => {
     setDriverModalVehicle(vehicle);

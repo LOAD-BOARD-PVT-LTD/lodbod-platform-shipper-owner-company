@@ -25,7 +25,7 @@ import DataTable from "@/features/shared/components/DataTable";
 import FilterDrawer from "@/features/shared/components/FilterDrawer";
 import PageHeader from "@/features/shared/components/PageHeader";
 import { bffProxy } from "@/features/shared/utils/bffClient";
-import { formatDateOnly, unwrapList } from "@/features/users-roles/utils";
+import { formatDateOnly, unwrapList } from "@/features/shared/utils/dataUtils";
 import { normalizeSubscriptionPlan } from "./billingNormalizers";
 
 interface VehicleSubscriptionRow extends VehicleDto {

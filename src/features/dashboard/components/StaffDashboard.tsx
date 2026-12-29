@@ -11,6 +11,7 @@ import type { DashboardSummaryDto } from "@/core/contracts/domain";
 import { color } from "@/core/theme/tokens";
 import ChartCard from "@/features/shared/components/ChartCard";
 import MapCanvas from "@/features/shared/components/MapCanvas";
+import WidgetErrorBoundary from "@/features/shared/components/WidgetErrorBoundary";
 import AnnouncementsPanel from "./AnnouncementsPanel";
 import { PlatformSummaryCard } from "./DashboardAnalyticsCharts";
 import KpiCardGrid from "./KpiCardGrid";
@@ -103,40 +104,50 @@ export function StaffDashboard({
 
       <Row gutter={[16, 16]}>
         <Col xs={24} lg={12}>
-          <PlatformSummaryCard summary={summary} />
+          <WidgetErrorBoundary title="Platform Summary">
+            <PlatformSummaryCard summary={summary} />
+          </WidgetErrorBoundary>
         </Col>
         <Col xs={24} lg={12}>
-          <ChartCard
-            title="Live Shipment Tracking"
-            subtitle={`${summary.vehicleLocations.length} active fleet vehicles tracked`}
-            extra={
-              hasTrackingAccess ? (
-                <Link
-                  href="/shipment-tracking"
-                  style={{ color: color.PRIMARY, fontWeight: 600, fontSize: 13 }}
-                >
-                  Open Shipment Tracking
-                </Link>
-              ) : undefined
-            }
-          >
-            <MapCanvas
-              vehicles={summary.vehicleLocations}
-              tileUrl={bootstrap.runtimeConfig.tileUrl}
-              height={300}
-              zoom={7}
-            />
-          </ChartCard>
+          <WidgetErrorBoundary title="Live Shipment Tracking">
+            <ChartCard
+              title="Live Shipment Tracking"
+              subtitle={`${summary.vehicleLocations.length} active fleet vehicles tracked`}
+              extra={
+                hasTrackingAccess ? (
+                  <Link
+                    href="/shipment-tracking"
+                    style={{ color: color.PRIMARY, fontWeight: 600, fontSize: 13 }}
+                  >
+                    Open Shipment Tracking
+                  </Link>
+                ) : undefined
+              }
+            >
+              <MapCanvas
+                vehicles={summary.vehicleLocations}
+                tileUrl={bootstrap.runtimeConfig.tileUrl}
+                height={300}
+                zoom={7}
+              />
+            </ChartCard>
+          </WidgetErrorBoundary>
         </Col>
       </Row>
 
-      <OngoingTripsTable trips={summary.ongoingTrips} title="Ongoing Trips" />
+      <WidgetErrorBoundary title="Ongoing Trips">
+        <OngoingTripsTable trips={summary.ongoingTrips} title="Ongoing Trips" />
+      </WidgetErrorBoundary>
       {canViewOrders && (
-        <RecentOrdersTable orders={summary.recentOrders} title="Recent Dispatch Orders" />
+        <WidgetErrorBoundary title="Recent Dispatch Orders">
+          <RecentOrdersTable orders={summary.recentOrders} title="Recent Dispatch Orders" />
+        </WidgetErrorBoundary>
       )}
 
       <div style={{ marginTop: 20 }}>
-        <AnnouncementsPanel announcements={summary.announcements} />
+        <WidgetErrorBoundary title="Announcements">
+          <AnnouncementsPanel announcements={summary.announcements} />
+        </WidgetErrorBoundary>
       </div>
 
       <Modal

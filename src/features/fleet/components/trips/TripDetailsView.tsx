@@ -31,7 +31,7 @@ import { color } from "@/core/theme/tokens";
 import MapCanvas, { type MapMarkerItem } from "@/features/shared/components/MapCanvas";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
-import { unwrapList } from "@/features/users-roles/utils";
+import { unwrapList } from "@/features/shared/utils/dataUtils";
 import { fleetApi } from "../../api/fleetApi";
 import { normalizeTrip, normalizeVehicle, type NormalizedTrip } from "../../api/fleetNormalizers";
 import { formatDualDate } from "../../utils/plateNumber";

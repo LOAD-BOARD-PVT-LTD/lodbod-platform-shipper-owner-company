@@ -8,6 +8,7 @@ import { hasPermission } from "@/core/auth/rbac";
 import type { BootstrapPayload } from "@/core/contracts/auth";
 import type { DashboardSummaryDto } from "@/core/contracts/domain";
 import { color } from "@/core/theme/tokens";
+import WidgetErrorBoundary from "@/features/shared/components/WidgetErrorBoundary";
 import AnnouncementsPanel from "./AnnouncementsPanel";
 import {
   OnTimeDeliveryRateCard,
@@ -84,18 +85,30 @@ export function ShipperDashboard({
 
       <Row gutter={[16, 16]}>
         <Col xs={24} lg={10}>
-          <OnTimeDeliveryRateCard summary={summary} />
+          <WidgetErrorBoundary title="On-Time Delivery Rate">
+            <OnTimeDeliveryRateCard summary={summary} />
+          </WidgetErrorBoundary>
         </Col>
         <Col xs={24} lg={14}>
-          <TotalOrdersChartCard summary={summary} />
+          <WidgetErrorBoundary title="Total Orders Chart">
+            <TotalOrdersChartCard summary={summary} />
+          </WidgetErrorBoundary>
         </Col>
       </Row>
 
-      <OngoingTripsTable trips={summary.ongoingTrips} title="Ongoing Shipments" />
-      {canViewOrders && <RecentOrdersTable orders={summary.recentOrders} />}
+      <WidgetErrorBoundary title="Ongoing Shipments">
+        <OngoingTripsTable trips={summary.ongoingTrips} title="Ongoing Shipments" />
+      </WidgetErrorBoundary>
+      {canViewOrders && (
+        <WidgetErrorBoundary title="Recent Orders">
+          <RecentOrdersTable orders={summary.recentOrders} />
+        </WidgetErrorBoundary>
+      )}
 
       <div style={{ marginTop: 20 }}>
-        <AnnouncementsPanel announcements={summary.announcements} />
+        <WidgetErrorBoundary title="Announcements">
+          <AnnouncementsPanel announcements={summary.announcements} />
+        </WidgetErrorBoundary>
       </div>
 
       <Modal

@@ -3,7 +3,7 @@ import { getActiveBackendDriver, getRestAdapter } from "@/core/adapters/factory"
 import { getAuthenticatedBffContext } from "@/core/auth/bffSessionHelper";
 import { normalizeUserProfile } from "@/core/auth/normalizeAuth";
 import { sessionStore } from "@/core/auth/session";
-import { unwrapList } from "@/features/users-roles/utils";
+import { unwrapList } from "@/features/shared/utils/dataUtils";
 import type { BootstrapPayload, UserProfile } from "@/core/contracts/auth";
 import type { VehicleDto } from "@/core/contracts/domain";
 

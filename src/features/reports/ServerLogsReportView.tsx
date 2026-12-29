@@ -8,7 +8,7 @@ import { appMessage as message } from "@/core/theme/feedback";
 import DataTable from "@/features/shared/components/DataTable";
 import PageHeader from "@/features/shared/components/PageHeader";
 import { bffProxy } from "@/features/shared/utils/bffClient";
-import { formatDateTime, unwrapList } from "@/features/users-roles/utils";
+import { formatDateTime, unwrapList } from "@/features/shared/utils/dataUtils";
 import { downloadRowsAsCsv } from "./ReportTableShell";
 
 interface ServerLogRow {

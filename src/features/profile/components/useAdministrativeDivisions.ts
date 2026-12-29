@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { AdministrativeDivision } from "@/core/contracts/domain";
-import { unwrapList } from "@/features/users-roles/utils";
+import { unwrapList } from "@/features/shared/utils/dataUtils";
 import { bffFetch } from "@/features/shared/utils/bffClient";
 
 const PROVINCE_ORDER = [

@@ -92,7 +92,7 @@ export default defineConfig({
     },
     {
       name: "rbac-and-flows",
-      testMatch: /(auth-rbac|gate2-regressions|routes-and-flows|domain-workflows)\.spec\.ts/,
+      testMatch: /(auth-rbac|gate2-regressions|routes-and-flows|domain-workflows|responsive-a11y)\.spec\.ts/,
       use: {
         ...devices["Desktop Chrome"],
         baseURL: MOCK_BASE_URL,

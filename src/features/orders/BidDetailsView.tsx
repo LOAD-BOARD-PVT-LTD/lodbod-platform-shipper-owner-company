@@ -28,7 +28,8 @@ import EmptyState from "@/features/shared/components/EmptyState";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
 import { bffProxy } from "@/features/shared/utils/bffClient";
-import { unwrapList } from "@/features/users-roles/utils";
+import { sanitizeHtml } from "@/features/shared/utils/sanitizeHtml";
+import { unwrapList } from "@/features/shared/utils/dataUtils";
 import { formatNpr } from "./constants";
 
 export function BidDetailsView({ bidId }: { bidId: string }) {
@@ -268,7 +269,7 @@ export function BidDetailsView({ bidId }: { bidId: string }) {
         width={680}
       >
         {digitalContract && (
-          <div dangerouslySetInnerHTML={{ __html: digitalContract.template }} />
+          <div dangerouslySetInnerHTML={{ __html: sanitizeHtml(digitalContract.template) }} />
         )}
       </Modal>
 

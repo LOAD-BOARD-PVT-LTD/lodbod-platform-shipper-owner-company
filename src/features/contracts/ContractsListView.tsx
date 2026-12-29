@@ -9,7 +9,7 @@ import { appMessage as message } from "@/core/theme/feedback";
 import EmptyState from "@/features/shared/components/EmptyState";
 import PageHeader from "@/features/shared/components/PageHeader";
 import { bffProxy } from "@/features/shared/utils/bffClient";
-import { unwrapList } from "@/features/users-roles/utils";
+import { unwrapList } from "@/features/shared/utils/dataUtils";
 import RichTextEditor from "./RichTextEditor";
 
 type ContractTabKey = "shipper" | "vehicle-owner";

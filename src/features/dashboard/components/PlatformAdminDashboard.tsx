@@ -8,6 +8,7 @@ import type { DashboardSummaryDto } from "@/core/contracts/domain";
 import { color } from "@/core/theme/tokens";
 import ChartCard from "@/features/shared/components/ChartCard";
 import MapCanvas from "@/features/shared/components/MapCanvas";
+import WidgetErrorBoundary from "@/features/shared/components/WidgetErrorBoundary";
 import AdminSummaryTables from "./AdminSummaryTables";
 import AnnouncementsPanel from "./AnnouncementsPanel";
 import {
@@ -46,47 +47,63 @@ export function PlatformAdminDashboard({
 
       <Row gutter={[16, 16]}>
         <Col xs={24} lg={10}>
-          <PlatformSummaryCard summary={summary} />
+          <WidgetErrorBoundary title="Platform Summary">
+            <PlatformSummaryCard summary={summary} />
+          </WidgetErrorBoundary>
         </Col>
         <Col xs={24} md={12} lg={7}>
-          <NoOfVehiclesCard summary={summary} />
+          <WidgetErrorBoundary title="Vehicles Overview">
+            <NoOfVehiclesCard summary={summary} />
+          </WidgetErrorBoundary>
         </Col>
         <Col xs={24} md={12} lg={7}>
-          <OnTimeDeliveryRateCard summary={summary} />
+          <WidgetErrorBoundary title="On-Time Delivery Rate">
+            <OnTimeDeliveryRateCard summary={summary} />
+          </WidgetErrorBoundary>
         </Col>
       </Row>
 
       <Row gutter={[16, 16]} style={{ marginTop: 20 }}>
         <Col xs={24} lg={16}>
-          <ChartCard
-            title="Vehicle Location"
-            subtitle={`${summary.vehicleLocations.length} vehicles reporting GPS telemetry`}
-            extra={
-              <Link
-                href="/live-tracking"
-                style={{ color: color.PRIMARY, fontWeight: 600, fontSize: 13 }}
-              >
-                Open Live Tracking
-              </Link>
-            }
-          >
-            <MapCanvas
-              vehicles={summary.vehicleLocations}
-              tileUrl={bootstrap.runtimeConfig.tileUrl}
-              height={340}
-              zoom={7}
-            />
-          </ChartCard>
+          <WidgetErrorBoundary title="Vehicle Location Map">
+            <ChartCard
+              title="Vehicle Location"
+              subtitle={`${summary.vehicleLocations.length} vehicles reporting GPS telemetry`}
+              extra={
+                <Link
+                  href="/live-tracking"
+                  style={{ color: color.PRIMARY, fontWeight: 600, fontSize: 13 }}
+                >
+                  Open Live Tracking
+                </Link>
+              }
+            >
+              <MapCanvas
+                vehicles={summary.vehicleLocations}
+                tileUrl={bootstrap.runtimeConfig.tileUrl}
+                height={340}
+                zoom={7}
+              />
+            </ChartCard>
+          </WidgetErrorBoundary>
         </Col>
         <Col xs={24} lg={8}>
-          <AnnouncementsPanel announcements={summary.announcements} />
+          <WidgetErrorBoundary title="Announcements">
+            <AnnouncementsPanel announcements={summary.announcements} />
+          </WidgetErrorBoundary>
         </Col>
       </Row>
 
-      <AdminSummaryTables userProfile={bootstrap.userProfile} summary={summary} />
+      <WidgetErrorBoundary title="Summary Tables">
+        <AdminSummaryTables userProfile={bootstrap.userProfile} summary={summary} />
+      </WidgetErrorBoundary>
 
-      <OngoingTripsTable trips={summary.ongoingTrips} />
-      <RecentOrdersTable orders={summary.recentOrders} />
+      <WidgetErrorBoundary title="Ongoing Trips">
+        <OngoingTripsTable trips={summary.ongoingTrips} />
+      </WidgetErrorBoundary>
+      <WidgetErrorBoundary title="Recent Orders">
+        <RecentOrdersTable orders={summary.recentOrders} />
+      </WidgetErrorBoundary>
     </div>
   );
 }

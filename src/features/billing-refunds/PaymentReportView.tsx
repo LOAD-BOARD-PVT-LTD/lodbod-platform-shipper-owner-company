@@ -14,7 +14,7 @@ import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
 import { bffProxy } from "@/features/shared/utils/bffClient";
 import { exportRowsToExcel } from "@/features/shared/utils/exportExcel";
-import { formatDateTime, unwrapList } from "@/features/users-roles/utils";
+import { formatDateTime, unwrapList } from "@/features/shared/utils/dataUtils";
 
 type PaymentReportTab = "SP" | "TP" | "PP";
 

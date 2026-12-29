@@ -8,6 +8,11 @@ export default defineConfig({
     globals: true,
     clearMocks: true,
     restoreMocks: true,
+    coverage: {
+      provider: "v8",
+      include: ["src/core/**/*.ts", "src/features/shared/utils/**/*.ts"],
+      reporter: ["text", "json-summary"],
+    },
   },
   resolve: {
     alias: {

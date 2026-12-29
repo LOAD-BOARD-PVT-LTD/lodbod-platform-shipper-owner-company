@@ -8,7 +8,7 @@ import type { DigitalContractDto } from "@/core/contracts/domain";
 import EmptyState from "@/features/shared/components/EmptyState";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
-import { unwrapList } from "@/features/users-roles/utils";
+import { unwrapList } from "@/features/shared/utils/dataUtils";
 import { bffProxy } from "@/features/shared/utils/bffClient";
 import RichTextEditor from "./RichTextEditor";
 

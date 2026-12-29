@@ -758,7 +758,7 @@ describe("Domain 6 — Fleet (Vehicles, Plate Number, Normalizers, fleetApi, tri
             { status: 200, headers: { "content-type": "application/json" } }
           )
         )
-        .mockResolvedValueOnce(
+        .mockResolvedValue(
           new Response(
             JSON.stringify({
               success: false,

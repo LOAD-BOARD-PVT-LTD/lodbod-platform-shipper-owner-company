@@ -10,7 +10,7 @@ import type { WsInfoPayload } from "@/core/contracts/realtime";
 import { useAppStore } from "@/core/store/useAppStore";
 import { normalizeVehicleLocation } from "@/features/fleet/api/fleetNormalizers";
 import { bffFetch, bffProxy } from "@/features/shared/utils/bffClient";
-import { unwrapList } from "@/features/users-roles/utils";
+import { unwrapList } from "@/features/shared/utils/dataUtils";
 
 export type TrackingConnectionState = RealtimeConnectionStatus;
 

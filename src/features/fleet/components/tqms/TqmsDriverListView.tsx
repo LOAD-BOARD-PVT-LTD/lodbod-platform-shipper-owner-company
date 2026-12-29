@@ -27,7 +27,7 @@ import DataTable from "@/features/shared/components/DataTable";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
 import { normalizeDriver } from "@/features/users-roles/normalizers";
-import { unwrapList } from "@/features/users-roles/utils";
+import { unwrapList } from "@/features/shared/utils/dataUtils";
 import { fleetApi } from "../../api/fleetApi";
 import { formatDualDate } from "../../utils/plateNumber";
 import AccessRestrictedCard from "../AccessRestrictedCard";

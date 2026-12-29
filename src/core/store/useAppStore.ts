@@ -3,6 +3,8 @@
 import { create } from "zustand";
 import type { BootstrapPayload, UserProfile } from "@/core/contracts/auth";
 import type { NotificationDto, VehicleLocationPoint } from "@/core/contracts/domain";
+import type { SupportedLocale } from "@/core/i18n/formatters";
+import { clearBffCache } from "@/features/shared/utils/bffQueryCache";
 
 export interface AppRuntimeConfig {
   backendDriver: "mock" | "legacy" | "rust";
@@ -22,8 +24,10 @@ interface AppStoreState {
   liveVehicles: Record<number, VehicleLocationPoint>;
   selectedVehicleId: number | null;
   bootstrapped: boolean;
+  locale: SupportedLocale;
 
   hydrateBootstrap: (payload: BootstrapPayload) => void;
+  setLocale: (locale: SupportedLocale) => void;
   setUserProfile: (profile: UserProfile | null) => void;
   setNotifications: (items: NotificationDto[], unread?: number) => void;
   markNotificationRead: (notificationId: number) => void;
@@ -55,6 +59,9 @@ export const useAppStore = create<AppStoreState>((set) => ({
   liveVehicles: {},
   selectedVehicleId: null,
   bootstrapped: false,
+  locale: "en",
+
+  setLocale: (locale) => set({ locale }),
 
   hydrateBootstrap: (payload) =>
     set({
@@ -144,7 +151,8 @@ export const useAppStore = create<AppStoreState>((set) => ({
 
   setSelectedVehicleId: (selectedVehicleId) => set({ selectedVehicleId }),
 
-  resetSessionState: () =>
+  resetSessionState: () => {
+    clearBffCache();
     set({
       userProfile: null,
       unreadNotifications: 0,
@@ -153,5 +161,6 @@ export const useAppStore = create<AppStoreState>((set) => ({
       liveVehicles: {},
       selectedVehicleId: null,
       bootstrapped: false,
-    }),
+    });
+  },
 }));

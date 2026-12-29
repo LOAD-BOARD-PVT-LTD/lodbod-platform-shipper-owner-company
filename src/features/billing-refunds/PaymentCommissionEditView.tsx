@@ -4,7 +4,7 @@ import React, { useEffect, useState } from "react";
 import { Button, Card, Col, Form, Input, InputNumber, Row, Select, Space, Spin, Switch } from "antd";
 import { useRouter } from "next/navigation";
 import PageHeader from "@/features/shared/components/PageHeader";
-import { unwrapList } from "@/features/users-roles/utils";
+import { unwrapList } from "@/features/shared/utils/dataUtils";
 import { bffProxy } from "@/features/shared/utils/bffClient";
 import { normalizePaymentPartner } from "./billingNormalizers";
 import {

@@ -64,6 +64,8 @@ export function DataTable<T extends object>({
         showSizeChanger: true,
       };
 
+  const shouldVirtualize = dataSource.length > 100;
+
   return (
     <Card
       styles={{ body: { padding: 16 } }}
@@ -119,7 +121,8 @@ export function DataTable<T extends object>({
         dataSource={dataSource}
         loading={loading}
         pagination={paginationConfig}
-        scroll={{ x: scrollX }}
+        scroll={shouldVirtualize ? { x: scrollX, y: 600 } : { x: scrollX }}
+        virtual={shouldVirtualize}
         sticky={stickyHeader}
         locale={{ emptyText: <EmptyState /> }}
         onRow={onRow}

@@ -20,7 +20,7 @@ import {
 import { appMessage as message } from "@/core/theme/feedback";
 import PageHeader from "@/features/shared/components/PageHeader";
 import { bffProxy } from "@/features/shared/utils/bffClient";
-import { unwrapList } from "@/features/users-roles/utils";
+import { unwrapList } from "@/features/shared/utils/dataUtils";
 
 export type NotificationAudienceType = "shipper" | "driver" | "vehicle_owner";
 

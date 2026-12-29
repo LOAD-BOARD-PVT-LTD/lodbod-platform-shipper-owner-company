@@ -35,8 +35,9 @@ import { color } from "@/core/theme/tokens";
 import FileUploadField from "@/features/shared/components/FileUploadField";
 import NepaliDateInput from "@/features/shared/components/NepaliDateInput";
 import PageHeader from "@/features/shared/components/PageHeader";
+import { useUnsavedChangesGuard } from "@/features/shared/hooks/useUnsavedChangesGuard";
 import { normalizeVehicleOwner } from "@/features/users-roles/normalizers";
-import { unwrapList } from "@/features/users-roles/utils";
+import { unwrapList } from "@/features/shared/utils/dataUtils";
 import { fleetApi } from "../../api/fleetApi";
 import {
   normalizeVehicle,
@@ -180,6 +181,13 @@ export function VehicleFormView({ vehicleId }: { vehicleId?: string }) {
   const [insuranceFiles, setInsuranceFiles] = useState<UploadFile[]>([]);
   const [blueBookFiles, setBlueBookFiles] = useState<UploadFile[]>([]);
   const [otherFiles, setOtherFiles] = useState<UploadFile[]>([]);
+
+  useUnsavedChangesGuard(
+    (blueBookFiles.length > 0 ||
+      insuranceFiles.length > 0 ||
+      otherFiles.length > 0) &&
+      !submitting
+  );
 
   useEffect(() => {
     if (!canAccess) return;

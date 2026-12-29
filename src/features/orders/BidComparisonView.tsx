@@ -43,7 +43,8 @@ import MapCanvas from "@/features/shared/components/MapCanvas";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
 import { bffProxy } from "@/features/shared/utils/bffClient";
-import { unwrapList } from "@/features/users-roles/utils";
+import { sanitizeHtml } from "@/features/shared/utils/sanitizeHtml";
+import { unwrapList } from "@/features/shared/utils/dataUtils";
 import { PAYMENT_PARTNERS, formatNpr } from "./constants";
 import { normalizeRequestOrderList } from "./orderUtils";
 
@@ -773,7 +774,7 @@ export function BidComparisonView({ requestId }: { requestId: string }) {
               border: `1px solid ${color.BORDER_GREY}`,
               borderRadius: 8,
             }}
-            dangerouslySetInnerHTML={{ __html: digitalContract.template }}
+            dangerouslySetInnerHTML={{ __html: sanitizeHtml(digitalContract.template) }}
           />
         ) : (
           <Typography.Text type="secondary">

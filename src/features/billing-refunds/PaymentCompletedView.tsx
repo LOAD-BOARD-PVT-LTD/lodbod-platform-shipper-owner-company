@@ -15,7 +15,7 @@ import { useAppStore } from "@/core/store/useAppStore";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
 import { bffFetch, bffProxy } from "@/features/shared/utils/bffClient";
-import { formatDateTime } from "@/features/users-roles/utils";
+import { formatDateTime } from "@/features/shared/utils/dataUtils";
 
 interface PaymentValidationResult {
   validationTraceId?: string;

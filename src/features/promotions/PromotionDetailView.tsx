@@ -9,7 +9,7 @@ import { useAppStore } from "@/core/store/useAppStore";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
 import { bffProxy } from "@/features/shared/utils/bffClient";
-import { formatDateOnly } from "@/features/users-roles/utils";
+import { formatDateOnly } from "@/features/shared/utils/dataUtils";
 import { normalizePromotion, type NormalizedPromotion } from "./promotionUtils";
 
 export function PromotionDetailView({ promoId }: { promoId: string }) {

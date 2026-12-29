@@ -35,7 +35,8 @@ import FilterDrawer from "@/features/shared/components/FilterDrawer";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
 import { bffProxy } from "@/features/shared/utils/bffClient";
-import { unwrapList } from "@/features/users-roles/utils";
+import { useDebouncedValue } from "@/features/shared/hooks/useDebouncedValue";
+import { unwrapList } from "@/features/shared/utils/dataUtils";
 import { formatNpr } from "./constants";
 import {
   extractListTotal,
@@ -79,6 +80,7 @@ export function OrdersDashboardView() {
   const [total, setTotal] = useState(0);
 
   const [search, setSearch] = useState("");
+  const debouncedSearch = useDebouncedValue(search, 350);
   const [filterOpen, setFilterOpen] = useState(false);
   const [statusFilter, setStatusFilter] = useState<string | undefined>(undefined);
   const [page, setPage] = useState(1);
@@ -334,7 +336,7 @@ export function OrdersDashboardView() {
   };
 
   const filteredRows = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = debouncedSearch.trim().toLowerCase();
     if (!q) return rows;
     return rows.filter(
       (r) =>
@@ -346,10 +348,10 @@ export function OrdersDashboardView() {
         r.createdBy.toLowerCase().includes(q) ||
         r.orderType.toLowerCase().includes(q)
     );
-  }, [rows, search]);
+  }, [rows, debouncedSearch]);
 
   const filteredDrafts = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = debouncedSearch.trim().toLowerCase();
     if (!q) return drafts;
     return drafts.filter(
       (o) =>
@@ -358,10 +360,10 @@ export function OrdersDashboardView() {
         o.drop.toLowerCase().includes(q) ||
         o.createdBy.toLowerCase().includes(q)
     );
-  }, [drafts, search]);
+  }, [drafts, debouncedSearch]);
 
   const filteredOwnerBids = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = debouncedSearch.trim().toLowerCase();
     return ownerBids.filter((b) => {
       if (ownerTab === "cancelled") {
         const st = b.status.toUpperCase();
@@ -375,7 +377,7 @@ export function OrdersDashboardView() {
         String(b.bidRequestId).includes(q)
       );
     });
-  }, [ownerBids, ownerTab, statusFilter, search]);
+  }, [ownerBids, ownerTab, statusFilter, debouncedSearch]);
 
   const renderBidsBadge = (cnt: number) => (
     <div

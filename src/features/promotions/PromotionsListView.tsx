@@ -35,7 +35,7 @@ import { convertAdToBs } from "@/features/shared/components/NepaliDateInput";
 import PageHeader from "@/features/shared/components/PageHeader";
 import StatusTag from "@/features/shared/components/StatusTag";
 import { bffProxy } from "@/features/shared/utils/bffClient";
-import { formatDateOnly, formatDateTime, unwrapList } from "@/features/users-roles/utils";
+import { formatDateOnly, formatDateTime, unwrapList } from "@/features/shared/utils/dataUtils";
 import { normalizePromotion, type NormalizedPromotion } from "./promotionUtils";
 
 export function PromotionsListView() {

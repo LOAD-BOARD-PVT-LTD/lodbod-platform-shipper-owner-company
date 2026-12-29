@@ -22,7 +22,7 @@ import type { ColumnsType } from "antd/es/table";
 import { appMessage as message } from "@/core/theme/feedback";
 import ConfirmModal from "@/features/shared/components/ConfirmModal";
 import { bffProxy } from "@/features/shared/utils/bffClient";
-import { formatDateOnly, unwrapList } from "@/features/users-roles/utils";
+import { formatDateOnly, unwrapList } from "@/features/shared/utils/dataUtils";
 
 function unwrapObject(payload: unknown): Record<string, unknown> {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return {};

@@ -19,7 +19,8 @@ import DataTable from "@/features/shared/components/DataTable";
 import FilterDrawer from "@/features/shared/components/FilterDrawer";
 import PageHeader from "@/features/shared/components/PageHeader";
 import { bffProxy } from "@/features/shared/utils/bffClient";
-import AccessRestrictedCard from "./AccessRestrictedCard";
+import { useDebouncedValue } from "@/features/shared/hooks/useDebouncedValue";
+import AccessRestrictedCard from "@/features/shared/components/AccessRestrictedCard";
 import { normalizePlatformUser, type NormalizedPlatformUser } from "./normalizers";
 import { unwrapList } from "./utils";
 
@@ -45,6 +46,7 @@ export function UsersListView() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [search, setSearch] = useState("");
+  const debouncedSearch = useDebouncedValue(search, 350);
   const [roleFilter, setRoleFilter] = useState<string | undefined>();
   const [filterOpen, setFilterOpen] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -67,7 +69,7 @@ export function UsersListView() {
               query: {
                 page,
                 limit: pageSize,
-                search: search || undefined,
+                search: debouncedSearch || undefined,
                 roleCode: roleFilter,
               },
             })
@@ -75,7 +77,7 @@ export function UsersListView() {
               query: {
                 page,
                 limit: pageSize,
-                search: search || undefined,
+                search: debouncedSearch || undefined,
                 roleCode: roleFilter,
               },
             });
@@ -95,7 +97,7 @@ export function UsersListView() {
     } finally {
       setLoading(false);
     }
-  }, [canList, activeTab, page, pageSize, search, roleFilter]);
+  }, [canList, activeTab, page, pageSize, debouncedSearch, roleFilter]);
 
   useEffect(() => {
     if (!canList) return;
@@ -103,7 +105,7 @@ export function UsersListView() {
   }, [canList, fetchUsers]);
 
   const filteredRows = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = debouncedSearch.trim().toLowerCase();
     return rows.filter((u) => {
       if (roleFilter && !u.roles?.some((r) => r.roleCode === roleFilter)) return false;
       if (!q) return true;
@@ -115,7 +117,7 @@ export function UsersListView() {
         (u.shipperName ?? "").toLowerCase().includes(q)
       );
     });
-  }, [rows, search, roleFilter]);
+  }, [rows, debouncedSearch, roleFilter]);
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;

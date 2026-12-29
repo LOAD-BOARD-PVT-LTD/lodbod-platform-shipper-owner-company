@@ -30,7 +30,7 @@ import ConfirmModal from "@/features/shared/components/ConfirmModal";
 import PageHeader from "@/features/shared/components/PageHeader";
 import { bffFetch, bffProxy } from "@/features/shared/utils/bffClient";
 import { normalizeVehicle } from "@/features/fleet/api/fleetNormalizers";
-import { unwrapList } from "@/features/users-roles/utils";
+import { unwrapList } from "@/features/shared/utils/dataUtils";
 import { normalizeSubscriptionPlan } from "./billingNormalizers";
 import { appMessage as message } from "@/core/theme/feedback";
 

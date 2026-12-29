@@ -5,7 +5,7 @@ import { CheckCircleOutlined, CloseCircleOutlined } from "@ant-design/icons";
 import { Badge, Popover, Space, Tag } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { bffProxy } from "@/features/shared/utils/bffClient";
-import { unwrapList } from "@/features/users-roles/utils";
+import { unwrapList } from "@/features/shared/utils/dataUtils";
 import ReportTableShell, { type ReportFilterState } from "./ReportTableShell";
 
 interface ChecklistRow {
