@@ -1,7 +1,7 @@
 import React, { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
-import { loadBootstrapData } from "@/core/auth/loadBootstrap";
+import { loadFastBootstrapData } from "@/core/auth/loadBootstrap";
 import AppShell from "@/features/shared/components/AppShell";
 import PortalLoading from "./loading";
 
@@ -11,7 +11,7 @@ async function PortalSessionBoundary({
   children: React.ReactNode;
 }) {
   await connection();
-  const bootstrap = await loadBootstrapData();
+  const bootstrap = await loadFastBootstrapData();
   if (!bootstrap) {
     redirect("/api/bff/auth/logout?next=/login");
   }

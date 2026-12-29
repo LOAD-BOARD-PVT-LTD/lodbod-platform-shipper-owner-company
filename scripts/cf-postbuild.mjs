@@ -25,5 +25,13 @@ if (isWorkersCi && !alreadyInOpenNext) {
     stdio: "inherit",
     env: { ...process.env, SKIP_CF_POSTBUILD: "1" },
   });
-  process.exit(result.status ?? 1);
+  if ((result.status ?? 1) !== 0) {
+    process.exit(result.status ?? 1);
+  }
+  const patchResult = spawnSync(
+    process.execPath,
+    ["scripts/patch-cf-worker.mjs"],
+    { stdio: "inherit" }
+  );
+  process.exit(patchResult.status ?? 1);
 }

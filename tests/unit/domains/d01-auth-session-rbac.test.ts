@@ -33,8 +33,11 @@ import { proxy } from "@/proxy";
 import {
   clearSessionCookie,
   createSessionRecord,
+  decryptCompactSessionToken,
+  getCurrentSession,
   getSessionSecret,
   SESSION_COOKIE_NAME,
+  SESSION_TOKEN_COOKIE_NAME,
   sessionStore,
   setSessionCookie,
   verifySignedSidCookie,
@@ -249,6 +252,57 @@ describe("Domain 1 — Core Auth, Session, Token Refresh, RBAC, Validation & Pro
       // Rotating secret invalidates previously issued cookie
       process.env.SESSION_COOKIE_SECRET = "another-synthetic-secret-at-least-32-chars";
       expect(verifySignedSidCookie(cookieValue)).toBeNull();
+    });
+
+    it("persists encrypted companion cookie across Worker isolates and deletes both on clearSessionCookie", async () => {
+      vi.stubEnv("NODE_ENV", "test");
+      process.env.SESSION_COOKIE_SECRET = "0123456789abcdef0123456789abcdef-secret";
+      const { sid, cookieValue } = trackSession(
+        { accessToken: "acc-cross-iso", refreshToken: "ref-cross-iso", expiresInSeconds: 3600 },
+        makeProfile({ userId: 777 })
+      );
+      await setSessionCookie(cookieValue, { rememberMe: true });
+
+      const tokEntry = mockCookieMap.get(SESSION_TOKEN_COOKIE_NAME);
+      expect(tokEntry?.value).toBeTruthy();
+      expect(decryptCompactSessionToken(tokEntry?.value)?.s).toBe(sid);
+
+      // Simulate cold isolate: evict from in-memory Map
+      sessionStore.delete(sid);
+      expect(sessionStore.get(sid)).toBeNull();
+
+      const rehydrated = await getCurrentSession();
+      expect(rehydrated).not.toBeNull();
+      expect(rehydrated?.sid).toBe(sid);
+      expect(rehydrated?.tokens.accessToken).toBe("acc-cross-iso");
+      expect(rehydrated?.tokens.refreshToken).toBe("ref-cross-iso");
+      expect(rehydrated?.needsProfileHydration).toBe(true);
+      expect(sessionStore.get(sid)).not.toBeNull();
+
+      await clearSessionCookie();
+      expect(mockCookieMap.get(SESSION_COOKIE_NAME)).toBeUndefined();
+      expect(mockCookieMap.get(SESSION_TOKEN_COOKIE_NAME)).toBeUndefined();
+    });
+
+    it("rejects tampered or cross-secret companion token cookies when in-memory store misses", async () => {
+      vi.stubEnv("NODE_ENV", "test");
+      process.env.SESSION_COOKIE_SECRET = "0123456789abcdef0123456789abcdef-secret";
+      const { sid, cookieValue } = trackSession(
+        { accessToken: "acc-tamper", refreshToken: "ref-tamper", expiresInSeconds: 3600 },
+        makeProfile({ userId: 778 })
+      );
+      await setSessionCookie(cookieValue);
+      const tokVal = mockCookieMap.get(SESSION_TOKEN_COOKIE_NAME)!.value;
+
+      sessionStore.delete(sid);
+      const flipped = (tokVal[0] === "A" ? "B" : "A") + tokVal.slice(1);
+      mockCookieMap.set(SESSION_TOKEN_COOKIE_NAME, { value: flipped });
+      expect(await getCurrentSession()).toBeNull();
+
+      // Valid companion cookie encrypted with different secret fails decryption
+      mockCookieMap.set(SESSION_TOKEN_COOKIE_NAME, { value: tokVal });
+      process.env.SESSION_COOKIE_SECRET = "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-rotated";
+      expect(await getCurrentSession()).toBeNull();
     });
 
     it("BoundedSessionStore expires TTL entries, updates tokens/profile, and evicts LRU at 10,000", () => {

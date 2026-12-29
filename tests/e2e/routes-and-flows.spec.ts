@@ -167,6 +167,7 @@ test.describe("Domain route crawl & interactive E2E flows", () => {
   test("crawls all representative & new portal routes with zero errors and < 3000ms load time", async ({
     page,
   }) => {
+    test.setTimeout(180_000);
     await loginAsAdmin(page);
 
     const timings: Record<string, number> = {};

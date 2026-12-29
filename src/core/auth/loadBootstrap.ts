@@ -7,6 +7,37 @@ import { unwrapList } from "@/features/users-roles/utils";
 import type { BootstrapPayload, UserProfile } from "@/core/contracts/auth";
 import type { VehicleDto } from "@/core/contracts/domain";
 
+function buildRuntimeConfig(driver: ReturnType<typeof getActiveBackendDriver>) {
+  const wsUrl =
+    driver === "rust"
+      ? process.env.RUST_WS_BASE_URL || "ws://127.0.0.1:3100/ws"
+      : driver === "legacy"
+      ? process.env.LEGACY_WS_BASE_URL || ""
+      : "";
+
+  return {
+    backendDriver: driver,
+    wsUrl,
+    tileUrl:
+      process.env.MAP_TILE_URL ||
+      "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+    maxUploadFiles: Math.max(1, Number(process.env.MAX_UPLOAD_FILES ?? 10)),
+  };
+}
+
+export const loadFastBootstrapData = cache(async (): Promise<BootstrapPayload | null> => {
+  const ctx = await getAuthenticatedBffContext();
+  if (!ctx) return null;
+
+  const driver = getActiveBackendDriver();
+  return {
+    userProfile: ctx.session.profile,
+    unreadNotifications: 0,
+    pendingVehicleCount: 0,
+    runtimeConfig: buildRuntimeConfig(driver),
+  };
+});
+
 export const loadBootstrapData = cache(async (): Promise<BootstrapPayload | null> => {
   const ctx = await getAuthenticatedBffContext();
   if (!ctx) return null;

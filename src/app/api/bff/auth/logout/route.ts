@@ -28,11 +28,31 @@ async function revokeUpstreamSession(): Promise<void> {
     .catch(() => undefined);
 }
 
+function resolveRequestOrigin(req: NextRequest): string {
+  const rawHost = (
+    req.headers.get("x-forwarded-host")?.split(",")[0] ??
+    req.headers.get("host") ??
+    ""
+  ).trim();
+  const isValidHost = /^[a-zA-Z0-9.-]+(?::\d{1,5})?$/.test(rawHost);
+  if (!isValidHost) {
+    return req.nextUrl.origin;
+  }
+  const rawProto = (
+    req.headers.get("x-forwarded-proto")?.split(",")[0] ??
+    req.nextUrl.protocol.replace(":", "")
+  )
+    .trim()
+    .toLowerCase();
+  const proto = rawProto === "https" || rawProto === "http" ? rawProto : "http";
+  return `${proto}://${rawHost}`;
+}
+
 export async function GET(req: NextRequest) {
   await revokeUpstreamSession();
   await clearSessionCookie();
   const safeNext = resolveSafeNext(req.nextUrl.searchParams.get("next"));
-  return NextResponse.redirect(new URL(safeNext, req.url));
+  return NextResponse.redirect(new URL(safeNext, resolveRequestOrigin(req)));
 }
 
 export async function POST() {

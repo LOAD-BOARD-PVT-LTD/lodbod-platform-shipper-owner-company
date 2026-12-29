@@ -830,6 +830,8 @@ function AppShellInner({
   const setNotificationsOpen = useAppStore((s) => s.setNotificationsOpen);
   const resetSessionState = useAppStore((s) => s.resetSessionState);
 
+  const [remoteBootstrap, setRemoteBootstrap] = useState<BootstrapPayload | null>(null);
+  const bootstrap = remoteBootstrap ?? initialBootstrap;
   const [collapsed, setCollapsed] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [userOpenKeys, setUserOpenKeys] = useState<string[] | null>(null);
@@ -837,8 +839,24 @@ function AppShellInner({
   const [loggingOut, setLoggingOut] = useState(false);
 
   useEffect(() => {
-    hydrateBootstrap(initialBootstrap);
-  }, [initialBootstrap, hydrateBootstrap]);
+    hydrateBootstrap(remoteBootstrap ?? initialBootstrap);
+  }, [initialBootstrap, remoteBootstrap, hydrateBootstrap]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void bffFetch<BootstrapPayload>("bootstrap")
+      .then((res) => {
+        if (cancelled) return;
+        if (res.success && res.data) {
+          setRemoteBootstrap(res.data);
+          hydrateBootstrap(res.data);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [hydrateBootstrap]);
 
   useEffect(() => {
     let redirecting = false;
@@ -857,8 +875,8 @@ function AppShellInner({
   }, [resetSessionState, router]);
 
   const { topItems, bottomItems } = useMemo(
-    () => buildSidebarMenu(initialBootstrap, unreadNotifications),
-    [initialBootstrap, unreadNotifications]
+    () => buildSidebarMenu(bootstrap, unreadNotifications),
+    [bootstrap, unreadNotifications]
   );
 
   const allItems = useMemo(() => [...topItems, ...bottomItems], [topItems, bottomItems]);
@@ -959,9 +977,9 @@ function AppShellInner({
     }
   };
 
-  const user = initialBootstrap.userProfile.user;
-  const roleCode = getPrimaryRoleCode(initialBootstrap.userProfile) ?? "";
-  const canUpdateProfile = hasPermission(initialBootstrap.userProfile, "profile:update");
+  const user = bootstrap.userProfile.user;
+  const roleCode = getPrimaryRoleCode(bootstrap.userProfile) ?? "";
+  const canUpdateProfile = hasPermission(bootstrap.userProfile, "profile:update");
   const displayName =
     user.company?.companyName ||
     [user.firstName, user.middleName, user.lastName].filter(Boolean).join(" ");

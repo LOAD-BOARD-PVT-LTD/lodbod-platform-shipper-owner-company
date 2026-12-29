@@ -493,27 +493,55 @@ export const POSTMAN_ENDPOINTS: readonly PostmanEndpointEntry[] = [
   { method: "POST", pattern: "virtual-checkpoint", folder: "04 - Fleet: Vehicles & Devices", isWebhook: false, auth: "bearer", queryParams: [] },
 ];
 
-const NON_WEBHOOK_BY_METHOD = new Map<string, string[][]>();
-const WEBHOOK_BY_METHOD = new Map<string, string[][]>();
-const PUBLIC_BY_METHOD = new Map<string, string[][]>();
+type SegBuckets = Map<string, string[][]>;
 
-for (const entry of POSTMAN_ENDPOINTS) {
-  const target = entry.isWebhook ? WEBHOOK_BY_METHOD : NON_WEBHOOK_BY_METHOD;
-  let list = target.get(entry.method);
+let indexed = false;
+const NON_WEBHOOK_BUCKETS = new Map<string, SegBuckets>();
+const WEBHOOK_BUCKETS = new Map<string, SegBuckets>();
+const PUBLIC_BUCKETS = new Map<string, SegBuckets>();
+const WILDCARD_KEY = "*";
+
+function pushToBucket(root: Map<string, SegBuckets>, method: string, segs: string[]): void {
+  let methodMap = root.get(method);
+  if (!methodMap) {
+    methodMap = new Map();
+    root.set(method, methodMap);
+  }
+  const first = segs[0] ?? "";
+  const bucketKey = first === ":param" || first === "*" ? WILDCARD_KEY : first;
+  let list = methodMap.get(bucketKey);
   if (!list) {
     list = [];
-    target.set(entry.method, list);
+    methodMap.set(bucketKey, list);
   }
-  const segs = entry.pattern.split("/").filter(Boolean);
   list.push(segs);
-  if (!entry.isWebhook && entry.auth === "noauth") {
-    let pubList = PUBLIC_BY_METHOD.get(entry.method);
-    if (!pubList) {
-      pubList = [];
-      PUBLIC_BY_METHOD.set(entry.method, pubList);
+}
+
+function ensureIndexes(): void {
+  if (indexed) return;
+  indexed = true;
+  for (const entry of POSTMAN_ENDPOINTS) {
+    const segs = entry.pattern.split("/").filter(Boolean);
+    const target = entry.isWebhook ? WEBHOOK_BUCKETS : NON_WEBHOOK_BUCKETS;
+    pushToBucket(target, entry.method, segs);
+    if (!entry.isWebhook && entry.auth === "noauth") {
+      pushToBucket(PUBLIC_BUCKETS, entry.method, segs);
     }
-    pubList.push(segs);
   }
+}
+
+function matchesInBuckets(
+  root: Map<string, SegBuckets>,
+  method: string,
+  pathSegs: string[]
+): boolean {
+  const methodMap = root.get(method);
+  if (!methodMap) return false;
+  const first = pathSegs[0] ?? "";
+  const exact = methodMap.get(first);
+  if (exact && exact.some((p) => matchesPattern(p, pathSegs))) return true;
+  const wild = methodMap.get(WILDCARD_KEY);
+  return Boolean(wild && wild.some((p) => matchesPattern(p, pathSegs)));
 }
 
 function matchesPattern(patternSegs: string[], pathSegs: string[]): boolean {
@@ -538,6 +566,7 @@ export function isAllowedPostmanEndpoint(
   rawPath: string,
   options?: { allowWebhooks?: boolean }
 ): boolean {
+  ensureIndexes();
   const upperMethod = method.toUpperCase();
   const cleanPath = rawPath
     .replace(/\?.*$/, "")
@@ -545,16 +574,15 @@ export function isAllowedPostmanEndpoint(
     .replace(/\/+$/, "");
   if (!cleanPath) return false;
   const pathSegs = cleanPath.split("/").filter(Boolean);
-  const regular = NON_WEBHOOK_BY_METHOD.get(upperMethod);
-  if (regular && regular.some((p) => matchesPattern(p, pathSegs))) return true;
-  if (options?.allowWebhooks) {
-    const webhooks = WEBHOOK_BY_METHOD.get(upperMethod);
-    if (webhooks && webhooks.some((p) => matchesPattern(p, pathSegs))) return true;
+  if (matchesInBuckets(NON_WEBHOOK_BUCKETS, upperMethod, pathSegs)) return true;
+  if (options?.allowWebhooks && matchesInBuckets(WEBHOOK_BUCKETS, upperMethod, pathSegs)) {
+    return true;
   }
   return false;
 }
 
 export function isPublicPostmanEndpoint(method: string, rawPath: string): boolean {
+  ensureIndexes();
   const upperMethod = method.toUpperCase();
   const cleanPath = rawPath
     .replace(/\?.*$/, "")
@@ -562,6 +590,5 @@ export function isPublicPostmanEndpoint(method: string, rawPath: string): boolea
     .replace(/\/+$/, "");
   if (!cleanPath) return false;
   const pathSegs = cleanPath.split("/").filter(Boolean);
-  const pubList = PUBLIC_BY_METHOD.get(upperMethod);
-  return Boolean(pubList && pubList.some((p) => matchesPattern(p, pathSegs)));
+  return matchesInBuckets(PUBLIC_BUCKETS, upperMethod, pathSegs);
 }

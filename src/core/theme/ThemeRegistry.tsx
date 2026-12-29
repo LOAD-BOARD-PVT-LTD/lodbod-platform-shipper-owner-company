@@ -1,17 +1,44 @@
 "use client";
 
 import "@ant-design/v5-patch-for-react-19";
-import React from "react";
-import { AntdRegistry } from "@ant-design/nextjs-registry";
+import React, { useSyncExternalStore } from "react";
 import { App, ConfigProvider } from "antd";
 import { color, elevation, typography } from "./tokens";
 import { AntdFeedbackBridge } from "./feedback";
 
+const emptySubscribe = () => () => {};
+const getClientSnapshot = () => true;
+const getServerSnapshot = () => false;
+
 export function ThemeRegistry({ children }: { children: React.ReactNode }) {
+  const mounted = useSyncExternalStore(
+    emptySubscribe,
+    getClientSnapshot,
+    getServerSnapshot
+  );
+
+  if (!mounted) {
+    return (
+      <div
+        style={{
+          minHeight: "100vh",
+          background: color.LIGHT,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          color: color.TEXT,
+          fontSize: 14,
+          fontFamily: "var(--font-jakarta), var(--font-inter), sans-serif",
+        }}
+      >
+        Loading LODBOD...
+      </div>
+    );
+  }
+
   return (
-    <AntdRegistry>
-      <ConfigProvider
-        theme={{
+    <ConfigProvider
+      theme={{
           token: {
             colorPrimary: color.PRIMARY,
             colorPrimaryHover: color.PRIMARY_HOVER,
@@ -89,12 +116,11 @@ export function ThemeRegistry({ children }: { children: React.ReactNode }) {
           },
         }}
       >
-        <App>
-          <AntdFeedbackBridge />
-          {children}
-        </App>
-      </ConfigProvider>
-    </AntdRegistry>
+      <App>
+        <AntdFeedbackBridge />
+        {children}
+      </App>
+    </ConfigProvider>
   );
 }
 

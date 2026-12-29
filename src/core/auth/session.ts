@@ -1,10 +1,13 @@
-import { createHmac, randomBytes, timingSafeEqual } from "crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "crypto";
 import { cookies } from "next/headers";
 import type { RoleCode, SessionTokens, UserProfile } from "@/core/contracts/auth";
+import { normalizeUserProfile } from "./normalizeAuth";
 
 export const SESSION_COOKIE_NAME = "lodbod_session";
+export const SESSION_TOKEN_COOKIE_NAME = "lodbod_session_tok";
 const MAX_SESSIONS = 10_000;
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
+const MAX_COMPACT_COOKIE_LENGTH = 3950;
 
 export interface StoredSessionRecord {
   sid: string;
@@ -15,6 +18,17 @@ export interface StoredSessionRecord {
   createdAt: number;
   lastAccessedAt: number;
   expiresAt: number;
+  needsProfileHydration?: boolean;
+}
+
+interface CompactSessionTokenPayload {
+  s: string;
+  a: string;
+  r: string;
+  e: number;
+  u: number;
+  c: RoleCode;
+  x: number;
 }
 
 class BoundedSessionStore {
@@ -69,6 +83,7 @@ class BoundedSessionStore {
       roleCode: profile.user.roles?.[0]?.roleCode ?? existing.roleCode,
       lastAccessedAt: Date.now(),
       expiresAt: Date.now() + SESSION_TTL_MS,
+      needsProfileHydration: false,
     };
     this.set(updated);
     return updated;
@@ -157,6 +172,98 @@ export function createSessionRecord(
   return { sid, cookieValue, record };
 }
 
+function getEncryptionKey(): Buffer {
+  return createHash("sha256").update(getSessionSecret()).digest();
+}
+
+export function encryptCompactSessionToken(record: StoredSessionRecord): string | null {
+  try {
+    const payload: CompactSessionTokenPayload = {
+      s: record.sid,
+      a: record.tokens.accessToken,
+      r: record.tokens.refreshToken,
+      e: record.tokens.expiresInSeconds ?? 3600,
+      u: record.userId,
+      c: record.roleCode,
+      x: record.expiresAt,
+    };
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", getEncryptionKey(), iv);
+    const ciphertext = Buffer.concat([
+      cipher.update(JSON.stringify(payload), "utf8"),
+      cipher.final(),
+    ]);
+    const tag = cipher.getAuthTag();
+    const encoded = Buffer.concat([iv, tag, ciphertext]).toString("base64url");
+    if (encoded.length > MAX_COMPACT_COOKIE_LENGTH) {
+      return null;
+    }
+    return encoded;
+  } catch {
+    return null;
+  }
+}
+
+export function decryptCompactSessionToken(
+  raw: string | undefined | null
+): CompactSessionTokenPayload | null {
+  if (!raw || raw.length > MAX_COMPACT_COOKIE_LENGTH) return null;
+  try {
+    const buf = Buffer.from(raw, "base64url");
+    if (buf.length < 29) return null;
+    const iv = buf.subarray(0, 12);
+    const tag = buf.subarray(12, 28);
+    const ciphertext = buf.subarray(28);
+    const decipher = createDecipheriv("aes-256-gcm", getEncryptionKey(), iv);
+    decipher.setAuthTag(tag);
+    const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
+    const parsed = JSON.parse(plaintext) as Partial<CompactSessionTokenPayload>;
+    if (
+      typeof parsed.s !== "string" ||
+      typeof parsed.a !== "string" ||
+      typeof parsed.r !== "string" ||
+      typeof parsed.e !== "number" ||
+      typeof parsed.u !== "number" ||
+      typeof parsed.c !== "string" ||
+      typeof parsed.x !== "number"
+    ) {
+      return null;
+    }
+    return parsed as CompactSessionTokenPayload;
+  } catch {
+    return null;
+  }
+}
+
+export async function persistSessionTokenCookie(
+  record: StoredSessionRecord,
+  options?: { rememberMe?: boolean }
+): Promise<void> {
+  const encoded = encryptCompactSessionToken(record);
+  if (!encoded) return;
+  try {
+    const cookieStore = await cookies();
+    const isSecure = process.env.SESSION_COOKIE_SECURE === "true";
+    const maxAgeSeconds =
+      options?.rememberMe === false
+        ? 60 * 60 * 24 // 24 hours
+        : Math.max(
+            60,
+            Math.floor((record.expiresAt - Date.now()) / 1000) ||
+              Math.floor(SESSION_TTL_MS / 1000)
+          );
+    cookieStore.set(SESSION_TOKEN_COOKIE_NAME, encoded, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: isSecure,
+      path: "/",
+      maxAge: maxAgeSeconds,
+    });
+  } catch {
+    // Best-effort: Server Components cannot mutate cookies
+  }
+}
+
 export async function setSessionCookie(
   cookieValue: string,
   options?: { rememberMe?: boolean }
@@ -174,6 +281,21 @@ export async function setSessionCookie(
     path: "/",
     maxAge: maxAgeSeconds,
   });
+
+  const sid = verifySignedSidCookie(cookieValue);
+  const record = sid ? sessionStore.get(sid) : null;
+  if (record) {
+    const encoded = encryptCompactSessionToken(record);
+    if (encoded) {
+      cookieStore.set(SESSION_TOKEN_COOKIE_NAME, encoded, {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: isSecure,
+        path: "/",
+        maxAge: maxAgeSeconds,
+      });
+    }
+  }
 }
 
 export async function clearSessionCookie(): Promise<void> {
@@ -184,6 +306,7 @@ export async function clearSessionCookie(): Promise<void> {
     sessionStore.delete(sid);
   }
   cookieStore.delete(SESSION_COOKIE_NAME);
+  cookieStore.delete(SESSION_TOKEN_COOKIE_NAME);
 }
 
 export async function getCurrentSession(): Promise<StoredSessionRecord | null> {
@@ -191,5 +314,46 @@ export async function getCurrentSession(): Promise<StoredSessionRecord | null> {
   const raw = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   const sid = verifySignedSidCookie(raw);
   if (!sid) return null;
-  return sessionStore.get(sid);
+
+  const hit = sessionStore.get(sid);
+  if (hit) return hit;
+
+  const tokRaw = cookieStore.get(SESSION_TOKEN_COOKIE_NAME)?.value;
+  const payload = decryptCompactSessionToken(tokRaw);
+  if (!payload || payload.s !== sid || payload.x <= Date.now()) {
+    return null;
+  }
+
+  const tokens: SessionTokens = {
+    accessToken: payload.a,
+    refreshToken: payload.r,
+    expiresInSeconds: payload.e,
+  };
+  const fallbackProfile: UserProfile = {
+    user: {
+      userId: payload.u,
+      firstName: "User",
+      lastName: "",
+      email: "",
+      contactNumber: "",
+      isApproved: true,
+      roles: [{ roleId: 1, roleName: payload.c, roleCode: payload.c }],
+      permissions: [],
+    },
+  };
+  const profile = normalizeUserProfile(null, tokens) ?? fallbackProfile;
+  const now = Date.now();
+  const record: StoredSessionRecord = {
+    sid,
+    userId: profile.user.userId || payload.u,
+    roleCode: profile.user.roles?.[0]?.roleCode ?? payload.c,
+    tokens,
+    profile,
+    createdAt: now,
+    lastAccessedAt: now,
+    expiresAt: payload.x,
+    needsProfileHydration: true,
+  };
+  sessionStore.set(record);
+  return record;
 }

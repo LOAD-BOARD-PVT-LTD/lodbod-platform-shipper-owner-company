@@ -1,7 +1,12 @@
 import { connection } from "next/server";
 import { getRestAdapter } from "@/core/adapters/factory";
-import { normalizeSessionTokens } from "./normalizeAuth";
-import { getCurrentSession, type StoredSessionRecord } from "./session";
+import { normalizeSessionTokens, normalizeUserProfile } from "./normalizeAuth";
+import {
+  getCurrentSession,
+  persistSessionTokenCookie,
+  sessionStore,
+  type StoredSessionRecord,
+} from "./session";
 import { isTokenExpired, refreshSessionTokensSingleFlight } from "./tokenRefresh";
 
 export interface AuthenticatedBffContext {
@@ -11,7 +16,7 @@ export interface AuthenticatedBffContext {
 
 export async function getAuthenticatedBffContext(): Promise<AuthenticatedBffContext | null> {
   await connection();
-  const session = await getCurrentSession();
+  let session = await getCurrentSession();
   if (!session) return null;
 
   let accessToken = session.tokens.accessToken;
@@ -30,6 +35,31 @@ export async function getAuthenticatedBffContext(): Promise<AuthenticatedBffCont
       return null;
     }
     accessToken = refreshed.accessToken;
+    const updatedRecord = sessionStore.get(session.sid);
+    if (updatedRecord) {
+      session = updatedRecord;
+      await persistSessionTokenCookie(updatedRecord);
+    }
+  }
+
+  if (session.needsProfileHydration) {
+    try {
+      const adapter = getRestAdapter();
+      const profileRes = await adapter.request<undefined, unknown>("GET", "auth/profile", {
+        ctx: { accessToken },
+      });
+      if (profileRes.success && profileRes.data) {
+        const normalizedProfile = normalizeUserProfile(profileRes.data, session.tokens);
+        if (normalizedProfile) {
+          const updated = sessionStore.updateProfile(session.sid, normalizedProfile);
+          if (updated) {
+            session = updated;
+          }
+        }
+      }
+    } catch {
+      // Keep JWT-derived session rather than failing the request on transient profile error
+    }
   }
 
   return { session, accessToken };

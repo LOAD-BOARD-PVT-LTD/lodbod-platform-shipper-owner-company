@@ -1,15 +1,11 @@
 import React, { Suspense } from "react";
 import { Skeleton } from "antd";
 import { redirect } from "next/navigation";
-import { loadBootstrapData } from "@/core/auth/loadBootstrap";
-import { loadDashboardData } from "@/core/auth/loadDashboard";
+import { loadFastBootstrapData } from "@/core/auth/loadBootstrap";
 import DashboardFeature from "@/features/dashboard/components/DashboardFeature";
 
 async function DashboardBoundary() {
-  const [bootstrap, dashboard] = await Promise.all([
-    loadBootstrapData(),
-    loadDashboardData(),
-  ]);
+  const bootstrap = await loadFastBootstrapData();
 
   if (!bootstrap) {
     redirect("/login");
@@ -18,7 +14,7 @@ async function DashboardBoundary() {
   return (
     <DashboardFeature
       initialBootstrap={bootstrap}
-      initialDashboard={dashboard}
+      initialDashboard={null}
     />
   );
 }

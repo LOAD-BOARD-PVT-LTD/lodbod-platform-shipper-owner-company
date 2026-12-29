@@ -11,18 +11,21 @@ export function getActiveBackendDriver(): BackendDriver {
   return "mock";
 }
 
-const mockSingleton = new MockRestAdapter();
-const legacySingleton = new LegacyRestAdapter();
-const rustSingleton = new RustRestAdapter();
+let mockSingleton: MockRestAdapter | null = null;
+let legacySingleton: LegacyRestAdapter | null = null;
+let rustSingleton: RustRestAdapter | null = null;
 
 export function getRestAdapter(driverOverride?: BackendDriver): BackendRestAdapter {
   const driver = driverOverride ?? getActiveBackendDriver();
   switch (driver) {
     case "legacy":
+      if (!legacySingleton) legacySingleton = new LegacyRestAdapter();
       return legacySingleton;
     case "rust":
+      if (!rustSingleton) rustSingleton = new RustRestAdapter();
       return rustSingleton;
     default:
+      if (!mockSingleton) mockSingleton = new MockRestAdapter();
       return mockSingleton;
   }
 }

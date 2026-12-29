@@ -216,7 +216,10 @@ export async function loadDashboardData(): Promise<DashboardSummaryDto | null> {
   const [res, locationsRes, ownersRes, tripsRes, shippersRes, driversRes] = await Promise.all([
     adapter.request<undefined, Partial<DashboardSummaryDto>>("GET", dashboardPath, authCtx),
     shouldFetchLocations
-      ? adapter.request<undefined, unknown>("GET", "vehicle/vehicle-locations", authCtx)
+      ? adapter.request<undefined, unknown>("GET", "vehicle/vehicle-locations", {
+          ...authCtx,
+          query: { page: 1, limit: 50 },
+        })
       : Promise.resolve(null),
     isAdminDashboard
       ? adapter.request<undefined, unknown>("GET", "auth/vehicle-owners", {
@@ -450,7 +453,7 @@ export async function loadDashboardData(): Promise<DashboardSummaryDto | null> {
     driverSummary,
   };
 
-  const coordsToResolve = data.ongoingTrips.flatMap((trip) => {
+  const coordsToResolve = data.ongoingTrips.slice(0, 10).flatMap((trip) => {
     const pts: Array<{ lat: number; lng: number }> = [];
     if (
       typeof trip.pickupLat === "number" &&
