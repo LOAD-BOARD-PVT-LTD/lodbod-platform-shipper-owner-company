@@ -9,14 +9,18 @@ import {
   UploadOutlined,
 } from "@ant-design/icons";
 import {
+  AutoComplete,
   Button,
   Card,
+  Col,
   Input,
   InputNumber,
   Modal,
+  Row,
   Select,
   Space,
   Table,
+  Tag,
   TimePicker,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
@@ -30,11 +34,14 @@ import type {
   VehicleType,
 } from "@/core/contracts/domain";
 import { useAppStore } from "@/core/store/useAppStore";
+import type { OsmSearchPlace } from "@/core/cache/geoCache";
+import { color } from "@/core/theme/tokens";
 import { appMessage as message } from "@/core/theme/feedback";
 import { normalizeVehicleType } from "@/features/fleet/api/fleetNormalizers";
-import MapCanvas from "@/features/shared/components/MapCanvas";
+import MapCanvas, { type ResolvedRouteInfo } from "@/features/shared/components/MapCanvas";
 import NepaliDateInput from "@/features/shared/components/NepaliDateInput";
 import PageHeader from "@/features/shared/components/PageHeader";
+import { useDebouncedValue } from "@/features/shared/hooks/useDebouncedValue";
 import { bffFetch, bffProxy } from "@/features/shared/utils/bffClient";
 import { normalizeShipper } from "@/features/users-roles/normalizers";
 import { unwrapList } from "@/features/shared/utils/dataUtils";
@@ -128,6 +135,28 @@ export function OrderTableEntryView() {
 
   const [mapTarget, setMapTarget] = useState<"pickup" | "delivery" | null>(null);
   const [mapCoord, setMapCoord] = useState<GeoCoordinate>({ lat: 27.0104, lng: 84.8777 });
+  const [mapSearchQuery, setMapSearchQuery] = useState("");
+  const [osmMapHits, setOsmMapHits] = useState<OsmSearchPlace[]>([]);
+  const [roadRouteInfo, setRoadRouteInfo] = useState<ResolvedRouteInfo | null>(null);
+  const [resolvingGeo, setResolvingGeo] = useState(false);
+  const debouncedMapSearchQuery = useDebouncedValue(mapSearchQuery, 350);
+
+  useEffect(() => {
+    const q = debouncedMapSearchQuery.trim();
+    if (!mapTarget || q.length < 2) return;
+    const controller = new AbortController();
+    bffFetch<OsmSearchPlace[]>("geo/search", {
+      query: { q, limit: 6 },
+      signal: controller.signal,
+    })
+      .then((res) => {
+        if (!controller.signal.aborted && res.success && Array.isArray(res.data)) {
+          setOsmMapHits(res.data);
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [debouncedMapSearchQuery, mapTarget]);
 
   useEffect(() => {
     let active = true;
@@ -221,24 +250,43 @@ export function OrderTableEntryView() {
     setMapTarget(target);
   };
 
-  const handleSelectOnMap = async (coord: GeoCoordinate) => {
+  const applyCoordForTarget = async (target: "pickup" | "delivery", coord: GeoCoordinate) => {
     setMapCoord(coord);
     const formatted = `${coord.lat.toFixed(5)}, ${coord.lng.toFixed(5)}`;
-    if (mapTarget === "pickup") {
+    if (target === "pickup") {
       updateMainRow("pickupCoordinates", formatted);
-    } else if (mapTarget === "delivery") {
+    } else {
       updateMainRow("deliveryCoordinates", formatted);
     }
-    const geo = await bffFetch<ReverseGeocodeResultItem[]>("geo/reverse-batch", {
-      method: "POST",
-      body: { coordinates: [coord] },
-    });
-    const label = geo.success && geo.data?.[0]?.label ? geo.data[0].label : null;
-    if (label) {
-      if (mapTarget === "pickup") updateMainRow("pickupLocation", label);
-      else if (mapTarget === "delivery") updateMainRow("deliveryLocation", label);
+    setResolvingGeo(true);
+    try {
+      const geo = await bffFetch<ReverseGeocodeResultItem[]>("geo/reverse-batch", {
+        method: "POST",
+        body: { coordinates: [coord] },
+      });
+      const label = geo.success && geo.data?.[0]?.label ? geo.data[0].label : null;
+      if (label) {
+        if (target === "pickup") updateMainRow("pickupLocation", label);
+        else updateMainRow("deliveryLocation", label);
+      }
+    } finally {
+      setResolvingGeo(false);
     }
   };
+
+  const handleSelectOnMap = async (coord: GeoCoordinate) => {
+    if (!mapTarget) return;
+    await applyCoordForTarget(mapTarget, coord);
+  };
+
+  const pickupParsedCoord = parseCoord(mainRow.pickupCoordinates, {
+    lat: 27.0104,
+    lng: 84.8777,
+  });
+  const deliveryParsedCoord = parseCoord(mainRow.deliveryCoordinates, {
+    lat: 27.6939,
+    lng: 85.2818,
+  });
 
   const handleSubmit = async () => {
     if (!selfShipperRole && !mainRow.shipperContact) {
@@ -733,24 +781,98 @@ export function OrderTableEntryView() {
 
       <Modal
         open={Boolean(mapTarget)}
-        title={`Select ${mapTarget === "pickup" ? "Pickup" : "Delivery"} Coordinate`}
-        onCancel={() => setMapTarget(null)}
-        onOk={() => setMapTarget(null)}
-        width={720}
+        title={`Select ${mapTarget === "pickup" ? "Pickup" : "Delivery"} Coordinate (OpenStreetMap)`}
+        onCancel={() => {
+          setMapTarget(null);
+          setMapSearchQuery("");
+          setOsmMapHits([]);
+        }}
+        onOk={() => {
+          setMapTarget(null);
+          setMapSearchQuery("");
+          setOsmMapHits([]);
+        }}
+        width={840}
       >
+        <Space direction="vertical" size={10} style={{ width: "100%", marginBottom: 12 }}>
+          <Row gutter={8}>
+            <Col span={24}>
+              <AutoComplete
+                style={{ width: "100%" }}
+                value={mapSearchQuery}
+                onChange={(v) => setMapSearchQuery(v)}
+                onSelect={(val) => {
+                  const hit = osmMapHits.find((h) => h.label === val);
+                  if (hit && mapTarget) {
+                    const coord = { lat: hit.lat, lng: hit.lng };
+                    const formatted = `${coord.lat.toFixed(5)}, ${coord.lng.toFixed(5)}`;
+                    setMapCoord(coord);
+                    if (mapTarget === "pickup") {
+                      updateMainRow("pickupCoordinates", formatted);
+                      updateMainRow("pickupLocation", hit.label);
+                    } else {
+                      updateMainRow("deliveryCoordinates", formatted);
+                      updateMainRow("deliveryLocation", hit.label);
+                    }
+                  }
+                }}
+                options={osmMapHits.map((h) => ({
+                  value: h.label,
+                  label: `${h.label} (${h.lat.toFixed(4)}, ${h.lng.toFixed(4)})`,
+                }))}
+                placeholder="Search OpenStreetMap street, chowk, highway, or city..."
+                allowClear
+              />
+            </Col>
+          </Row>
+          <Space wrap>
+            {roadRouteInfo && (
+              <Tag color="blue">
+                {roadRouteInfo.source === "osrm" ? "Road" : "Est. Road"}:{" "}
+                {roadRouteInfo.distanceKm} km · ~{roadRouteInfo.durationText}
+              </Tag>
+            )}
+            <Tag color="green">
+              {mapCoord.lat.toFixed(5)}, {mapCoord.lng.toFixed(5)}
+            </Tag>
+            {resolvingGeo && <Tag color="processing">Resolving exact OSM address...</Tag>}
+          </Space>
+        </Space>
         <MapCanvas
           center={mapCoord}
-          zoom={9}
-          height={360}
+          zoom={12}
+          height={400}
+          fitBounds={false}
           markers={[
             {
-              id: "selected",
-              lat: mapCoord.lat,
-              lng: mapCoord.lng,
-              title: mapTarget === "pickup" ? "Pickup" : "Delivery",
+              id: "pickup",
+              lat: pickupParsedCoord.lat,
+              lng: pickupParsedCoord.lng,
+              title: "Pickup Location",
+              subtitle: mainRow.pickupLocation,
+              color: color.SUCCESS,
+              draggable: true,
+              pinLabel: "P",
+            },
+            {
+              id: "delivery",
+              lat: deliveryParsedCoord.lat,
+              lng: deliveryParsedCoord.lng,
+              title: "Delivery Location",
+              subtitle: mainRow.deliveryLocation,
+              color: color.PRIMARY,
+              draggable: true,
+              pinLabel: "D",
             },
           ]}
+          routePoints={[pickupParsedCoord, deliveryParsedCoord]}
           onMapClick={handleSelectOnMap}
+          onMarkerDragEnd={(id, coord) => {
+            if (id === "pickup" || id === "delivery") {
+              void applyCoordForTarget(id, coord);
+            }
+          }}
+          onRouteResolved={(info) => setRoadRouteInfo(info)}
         />
       </Modal>
     </div>

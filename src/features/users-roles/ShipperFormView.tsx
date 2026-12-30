@@ -28,6 +28,7 @@ import { bffProxy } from "@/features/shared/utils/bffClient";
 import AccessRestrictedCard from "./AccessRestrictedCard";
 import { normalizeShipper } from "./normalizers";
 import { useAdminDivisions } from "./useAdminDivisions";
+import { formatUserSaveError, isUniqueCheckDuplicate } from "./userValidationHelpers";
 
 interface ContactPersonRow {
   key: string;
@@ -131,35 +132,39 @@ export function ShipperFormView({ shipperId }: { shipperId?: string }) {
     };
   }, [canAccess, isEdit, shipperId, form]);
 
-  const checkUniqueEmail = async (email: string) => {
+  const checkUniqueEmail = async (email: string): Promise<boolean> => {
     const val = email.trim();
-    if (!val || (isEdit && val === initialEmail)) return;
+    if (!val || (isEdit && val === initialEmail)) return true;
     const res = await bffProxy<unknown>("users/unique-email", {
       method: "PUT",
       body: { email: val },
     });
-    if (!res.success) {
-      form.setFields([
-        { name: "email", errors: [res.error?.message || "Email is already in use"] },
-      ]);
+    const check = isUniqueCheckDuplicate(res, "This email address is already registered.");
+    if (check.duplicate) {
+      form.setFields([{ name: "email", errors: [check.message!] }]);
+      return false;
     }
+    form.setFields([{ name: "email", errors: [] }]);
+    return true;
   };
 
-  const checkUniqueContact = async (contactNumber: string) => {
+  const checkUniqueContact = async (contactNumber: string): Promise<boolean> => {
     const val = contactNumber.trim();
-    if (!val || !/^[0-9]{10}$/.test(val) || (isEdit && val === initialContact)) return;
+    if (!val || !/^[0-9]{10}$/.test(val) || (isEdit && val === initialContact)) return true;
     const res = await bffProxy<unknown>("users/unique-contact-number", {
       method: "PUT",
       body: { contactNumber: val },
     });
-    if (!res.success) {
-      form.setFields([
-        {
-          name: "contactNumber",
-          errors: [res.error?.message || "Contact number already exists"],
-        },
-      ]);
+    const check = isUniqueCheckDuplicate(
+      res,
+      "This contact number is already registered to an active account."
+    );
+    if (check.duplicate) {
+      form.setFields([{ name: "contactNumber", errors: [check.message!] }]);
+      return false;
     }
+    form.setFields([{ name: "contactNumber", errors: [] }]);
+    return true;
   };
 
   const handleAddOrUpdateContact = () => {
@@ -254,14 +259,33 @@ export function ShipperFormView({ shipperId }: { shipperId?: string }) {
       const vals = await form.validateFields();
       setSubmitting(true);
 
+      const normalizedContact = String(vals.contactNumber ?? "").trim();
+      const normalizedEmail = String(vals.email ?? "").trim();
+
+      if (!isEdit) {
+        const [contactOk, emailOk] = await Promise.all([
+          checkUniqueContact(normalizedContact),
+          checkUniqueEmail(normalizedEmail),
+        ]);
+        if (!contactOk || !emailOk) {
+          setActiveTab("details");
+          message.error(
+            !contactOk
+              ? "This contact number is already registered to an active account."
+              : "This email address is already registered to an active account."
+          );
+          return;
+        }
+      }
+
       const adminDivId = findDivisionId(vals.state, vals.district, vals.municipality);
       const payload = {
+        contactNumber: normalizedContact,
         ...(businessType === "INDIVIDUAL"
           ? {
               firstName: vals.firstName,
               middleName: vals.middleName || "",
               lastName: vals.lastName,
-              contactNumber: vals.contactNumber,
               PANNumber: vals.panNumber || undefined,
               PANImage: extractMediaId(panFiles),
               alternativeContacts: altContacts,
@@ -269,7 +293,7 @@ export function ShipperFormView({ shipperId }: { shipperId?: string }) {
           : {
               company: {
                 companyName: vals.companyName,
-                companyContactNumber: vals.contactNumber,
+                companyContactNumber: normalizedContact,
                 registrationNumber: vals.registrationNumber || undefined,
                 PANVATNumber: vals.panNumber || undefined,
                 logo: extractMediaId(logoFiles),
@@ -283,7 +307,7 @@ export function ShipperFormView({ shipperId }: { shipperId?: string }) {
                 email: c.email,
               })),
             }),
-        email: vals.email,
+        email: normalizedEmail,
         address: {
           streetAddress: vals.streetAddress || "",
           administrativeDivision: {
@@ -316,7 +340,14 @@ export function ShipperFormView({ shipperId }: { shipperId?: string }) {
         );
         router.push("/shipper");
       } else {
-        message.error(res.error?.message ?? "Failed to save shipper.");
+        const formatted = formatUserSaveError(res.error?.message, "Failed to save shipper.");
+        if (formatted.field) {
+          form.setFields([{ name: formatted.field, errors: [formatted.message] }]);
+          if (formatted.field === "contactNumber" || formatted.field === "email") {
+            setActiveTab("details");
+          }
+        }
+        message.error(formatted.message);
       }
     } finally {
       setSubmitting(false);

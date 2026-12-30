@@ -5,7 +5,11 @@ import React from "react";
 import { Skeleton } from "antd";
 import type { MapCanvasInnerProps } from "./MapCanvasInner";
 
-export type { MapCanvasInnerProps, MapMarkerItem } from "./MapCanvasInner";
+export type {
+  MapCanvasInnerProps,
+  MapMarkerItem,
+  ResolvedRouteInfo,
+} from "./MapCanvasInner";
 export { haversineMeters } from "@/features/shared/utils/geoMath";
 
 const DynamicMapCanvas = dynamic(() => import("./MapCanvasInner"), {

@@ -11,6 +11,7 @@ import PageHeader from "@/features/shared/components/PageHeader";
 import { bffProxy } from "@/features/shared/utils/bffClient";
 import AccessRestrictedCard from "./AccessRestrictedCard";
 import { normalizePlatformUser } from "./normalizers";
+import { formatUserSaveError, isUniqueCheckDuplicate } from "./userValidationHelpers";
 import { unwrapList } from "./utils";
 
 export function UserFormView({ userId }: { userId?: string }) {
@@ -85,38 +86,39 @@ export function UserFormView({ userId }: { userId?: string }) {
     };
   }, [canAccess, isEdit, userId, form]);
 
-  const checkUniqueEmail = async (email: string) => {
+  const checkUniqueEmail = async (email: string): Promise<boolean> => {
     const val = email.trim();
-    if (!val || (isEdit && val === initialEmail)) return;
+    if (!val || (isEdit && val === initialEmail)) return true;
     const res = await bffProxy<unknown>("users/unique-email", {
       method: "PUT",
       body: { email: val },
     });
-    if (!res.success) {
-      form.setFields([
-        {
-          name: "email",
-          errors: [res.error?.message || "Email already exists"],
-        },
-      ]);
+    const check = isUniqueCheckDuplicate(res, "This email address is already registered.");
+    if (check.duplicate) {
+      form.setFields([{ name: "email", errors: [check.message!] }]);
+      return false;
     }
+    form.setFields([{ name: "email", errors: [] }]);
+    return true;
   };
 
-  const checkUniqueContact = async (contactNumber: string) => {
+  const checkUniqueContact = async (contactNumber: string): Promise<boolean> => {
     const val = contactNumber.trim();
-    if (!val || !/^[0-9]{10}$/.test(val) || (isEdit && val === initialContact)) return;
+    if (!val || !/^[0-9]{10}$/.test(val) || (isEdit && val === initialContact)) return true;
     const res = await bffProxy<unknown>("users/unique-contact-number", {
       method: "PUT",
       body: { contactNumber: val },
     });
-    if (!res.success) {
-      form.setFields([
-        {
-          name: "contactNumber",
-          errors: [res.error?.message || "Contact number already exists"],
-        },
-      ]);
+    const check = isUniqueCheckDuplicate(
+      res,
+      "This contact number is already registered to an active account."
+    );
+    if (check.duplicate) {
+      form.setFields([{ name: "contactNumber", errors: [check.message!] }]);
+      return false;
     }
+    form.setFields([{ name: "contactNumber", errors: [] }]);
+    return true;
   };
 
   const handleSubmit = async (values: {
@@ -129,6 +131,20 @@ export function UserFormView({ userId }: { userId?: string }) {
   }) => {
     setSubmitting(true);
     try {
+      if (!isEdit) {
+        const [contactOk, emailOk] = await Promise.all([
+          checkUniqueContact(values.contactNumber),
+          checkUniqueEmail(values.email),
+        ]);
+        if (!contactOk || !emailOk) {
+          message.error(
+            !contactOk
+              ? "This contact number is already registered to an active account."
+              : "This email address is already registered to an active account."
+          );
+          return;
+        }
+      }
       const payload = {
         firstName: values.firstName.trim(),
         middleName: values.middleName?.trim() || "",
@@ -154,7 +170,11 @@ export function UserFormView({ userId }: { userId?: string }) {
         );
         router.push("/users");
       } else {
-        message.error(res.error?.message ?? "Unable to save user.");
+        const formatted = formatUserSaveError(res.error?.message, "Unable to save user.");
+        if (formatted.field) {
+          form.setFields([{ name: formatted.field, errors: [formatted.message] }]);
+        }
+        message.error(formatted.message);
       }
     } finally {
       setSubmitting(false);

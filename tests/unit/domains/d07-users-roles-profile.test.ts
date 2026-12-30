@@ -22,6 +22,10 @@ import {
   parsePermissionStrings,
   unwrapList,
 } from "@/features/users-roles/utils";
+import {
+  formatUserSaveError,
+  isUniqueCheckDuplicate,
+} from "@/features/users-roles/userValidationHelpers";
 import { serializeUploadFiles } from "@/features/profile/components/serializeUploadFiles";
 
 const globalForMock = globalThis as Record<string, unknown>;
@@ -1009,5 +1013,62 @@ describe("Domain 7 — MockRestAdapter & Postman Contract Flows", () => {
     expect(bad.success).toBe(false);
     expect(bad.error?.code).toBe("CONTRACT_VIOLATION");
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("detects duplicate results from HTTP 200 unique-check payloads and translates DB constraint errors", () => {
+    // Live Rust HTTP 200 { success: true, data: { exists: true, isUnique: false } }
+    expect(
+      isUniqueCheckDuplicate({
+        success: true,
+        data: { exists: true, isUnique: false },
+      })
+    ).toEqual({
+      duplicate: true,
+      message: "This value is already registered.",
+    });
+
+    // Nested data shape
+    expect(
+      isUniqueCheckDuplicate({
+        success: true,
+        data: { data: { exists: false, isUnique: false } },
+      }).duplicate
+    ).toBe(true);
+
+    // Unique / available
+    expect(
+      isUniqueCheckDuplicate({
+        success: true,
+        data: { exists: false, isUnique: true },
+      })
+    ).toEqual({ duplicate: false });
+
+    // Upstream failure
+    expect(
+      isUniqueCheckDuplicate({
+        success: false,
+        error: { message: "Phone already exists" },
+      })
+    ).toEqual({
+      duplicate: true,
+      message: "Phone already exists",
+    });
+
+    // Postgres constraint translation
+    const contactErr = formatUserSaveError(
+      'Duplicate record violates unique constraint: duplicate key value violates unique constraint "uq_usr_user_contact_active"'
+    );
+    expect(contactErr.field).toBe("contactNumber");
+    expect(contactErr.message).toContain("contact number is already registered");
+
+    const emailErr = formatUserSaveError(
+      'duplicate key value violates unique constraint "uq_usr_user_email_active"'
+    );
+    expect(emailErr.field).toBe("email");
+    expect(emailErr.message).toContain("email address is already registered");
+
+    expect(formatUserSaveError("Upstream timeout")).toEqual({
+      message: "Upstream timeout",
+    });
   });
 });

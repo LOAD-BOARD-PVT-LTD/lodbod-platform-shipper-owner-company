@@ -18,6 +18,7 @@ import {
   type NormalizedVehicleOwner,
 } from "./normalizers";
 import { useAdminDivisions } from "./useAdminDivisions";
+import { formatUserSaveError, isUniqueCheckDuplicate } from "./userValidationHelpers";
 import { unwrapList } from "./utils";
 
 export function DriverFormView({ driverId }: { driverId?: string }) {
@@ -118,21 +119,23 @@ export function DriverFormView({ driverId }: { driverId?: string }) {
     };
   }, [canAccess, isEdit, driverId, voUser, form]);
 
-  const checkUniqueContact = async (contactNumber: string) => {
+  const checkUniqueContact = async (contactNumber: string): Promise<boolean> => {
     const val = contactNumber.trim();
-    if (!val || !/^[0-9]{10}$/.test(val) || (isEdit && val === initialContact)) return;
+    if (!val || !/^[0-9]{10}$/.test(val) || (isEdit && val === initialContact)) return true;
     const res = await bffProxy<unknown>("users/unique-contact-number", {
       method: "PUT",
       body: { contactNumber: val },
     });
-    if (!res.success) {
-      form.setFields([
-        {
-          name: "contactNumber",
-          errors: [res.error?.message || "Contact number already exists"],
-        },
-      ]);
+    const check = isUniqueCheckDuplicate(
+      res,
+      "This contact number is already registered to an active account."
+    );
+    if (check.duplicate) {
+      form.setFields([{ name: "contactNumber", errors: [check.message!] }]);
+      return false;
     }
+    form.setFields([{ name: "contactNumber", errors: [] }]);
+    return true;
   };
 
   const handleNext = async () => {
@@ -166,6 +169,14 @@ export function DriverFormView({ driverId }: { driverId?: string }) {
         return;
       }
       setSubmitting(true);
+      if (!isEdit) {
+        const contactOk = await checkUniqueContact(String(vals.contactNumber ?? ""));
+        if (!contactOk) {
+          setActiveTab("personal");
+          message.error("This contact number is already registered to an active account.");
+          return;
+        }
+      }
       const body = {
         firstName: vals.firstName.trim(),
         middleName: vals.middleName?.trim() || "",
@@ -202,7 +213,12 @@ export function DriverFormView({ driverId }: { driverId?: string }) {
         );
         router.push("/driver");
       } else {
-        message.error(res.error?.message ?? "Failed to save driver.");
+        const formatted = formatUserSaveError(res.error?.message, "Failed to save driver.");
+        if (formatted.field) {
+          form.setFields([{ name: formatted.field, errors: [formatted.message] }]);
+          if (formatted.field === "contactNumber") setActiveTab("personal");
+        }
+        message.error(formatted.message);
       }
     } finally {
       setSubmitting(false);
