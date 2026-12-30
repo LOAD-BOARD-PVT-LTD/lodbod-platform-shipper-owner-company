@@ -75,3 +75,34 @@ body {
   background: transparent;
   border: none;
 }
+
+@keyframes lodbod-blinker {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0.15;
+  }
+}
+
+.lodbod-turn-blink {
+  animation: lodbod-blinker 480ms infinite;
+}
+
+@keyframes lodbod-rev-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.65;
+    transform: scale(1.06);
+  }
+}
+
+.lodbod-rev-badge {
+  animation: lodbod-rev-pulse 750ms ease-in-out infinite;
+}

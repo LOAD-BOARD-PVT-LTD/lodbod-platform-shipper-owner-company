@@ -2,7 +2,11 @@ import type { GeoCoordinate } from "@/core/contracts/domain";
 import type { LogisticsPoiCategory } from "@/core/geo/types";
 import { haversineMeters } from "./geoMath";
 
-export const TRUCK_3D_MODEL_SRC = "/images/truck-3d-model.png";
+export const ONLINE_TRUCK_3D_ASSET_URL =
+  "https://img.icons8.com/3d-fluency/188/truck.png";
+export const TRUCK_3D_MODEL_FALLBACK = "/images/truck-3d-model.png";
+export const TRUCK_3D_MODEL_SRC =
+  process.env.NEXT_PUBLIC_TRUCK_3D_ASSET_URL || ONLINE_TRUCK_3D_ASSET_URL;
 
 export const ONLINE_3D_ASSETS = {
   truck: TRUCK_3D_MODEL_SRC,
@@ -19,10 +23,35 @@ export const ONLINE_3D_ASSETS = {
   } satisfies Record<LogisticsPoiCategory, string>,
 } as const;
 
+export type TruckTurnState = "straight" | "left" | "right";
+export type TruckManeuverState =
+  | "cruising"
+  | "turning_left"
+  | "turning_right"
+  | "reversing"
+  | "paused";
+
 export interface DirectionalArrowPoint {
   lat: number;
   lng: number;
   bearingDeg: number;
+}
+
+export interface RouteTelemetrySample {
+  lat: number;
+  lng: number;
+  bearingDeg: number;
+  turnState: TruckTurnState;
+  turnDeltaDeg: number;
+  reversing: boolean;
+  maneuver: TruckManeuverState;
+  speedKmh: number;
+  elapsedSeconds: number;
+  remainingSeconds: number;
+  coveredKm: number;
+  totalKm: number;
+  totalDurationSeconds: number;
+  progress: number;
 }
 
 export interface Truck3DMarkerOptions {
@@ -31,6 +60,10 @@ export interface Truck3DMarkerOptions {
   status?: string;
   label?: string;
   size?: number;
+  turnState?: TruckTurnState;
+  reversing?: boolean;
+  turnDeltaDeg?: number;
+  showLabel?: boolean;
 }
 
 function escapeHtml(text: string): string {
@@ -40,6 +73,18 @@ function escapeHtml(text: string): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+/**
+ * Compact at low/regional zooms (z=7 → 22px, z=10 → 29px) and smoothly scales up
+ * as you zoom in for street-level tracking (z=16 → 62px, z=19 → 85px, z=22 → 112px).
+ */
+export function computeZoomScaledTruckSize(zoom: number): number {
+  const safeZoom = Number.isFinite(zoom) ? zoom : 12;
+  const clampedZoom = Math.min(22, Math.max(5, safeZoom));
+  return Math.round(
+    Math.max(22, Math.min(112, 22 + Math.pow(Math.max(0, clampedZoom - 7), 1.58) * 1.25))
+  );
 }
 
 /**
@@ -63,6 +108,23 @@ export function computeBearingDegrees(from: GeoCoordinate, to: GeoCoordinate): n
   return (toDeg(Math.atan2(y, x)) + 360) % 360;
 }
 
+/**
+ * Returns the shortest signed angle difference in (-180, 180].
+ */
+export function shortestAngleDelta(fromDeg: number, toDeg: number): number {
+  let delta = (((toDeg - fromDeg) % 360) + 540) % 360 - 180;
+  if (delta === -180) delta = 180;
+  return delta;
+}
+
+/**
+ * Smoothly interpolates between two compass angles along the shortest arc, returning [0, 360).
+ */
+export function lerpAngleDegrees(fromDeg: number, toDeg: number, alpha: number): number {
+  const t = Math.max(0, Math.min(1, Number.isFinite(alpha) ? alpha : 0));
+  return (((fromDeg + shortestAngleDelta(fromDeg, toDeg) * t) % 360) + 360) % 360;
+}
+
 export function formatDurationText(seconds: number): string {
   const totalMinutes = Math.max(1, Math.round(seconds / 60));
   if (totalMinutes < 60) return `${totalMinutes} min`;
@@ -71,12 +133,86 @@ export function formatDurationText(seconds: number): string {
   return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
 }
 
-function buildCumulativeDistances(points: GeoCoordinate[]): number[] {
+/**
+ * Formats seconds as HH:MM:SS (when >= 1h) or MM:SS (clamped >= 0).
+ */
+export function formatClockDuration(seconds: number): string {
+  const total = Math.max(0, Math.floor(Number.isFinite(seconds) ? seconds : 0));
+  const hrs = Math.floor(total / 3600);
+  const mins = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  const mm = String(mins).padStart(2, "0");
+  const ss = String(secs).padStart(2, "0");
+  if (hrs > 0) {
+    return `${String(hrs).padStart(2, "0")}:${mm}:${ss}`;
+  }
+  return `${mm}:${ss}`;
+}
+
+export function buildCumulativeDistances(points: GeoCoordinate[]): number[] {
   const cumulative: number[] = [0];
   for (let i = 1; i < points.length; i++) {
     cumulative.push(cumulative[i - 1] + haversineMeters(points[i - 1], points[i]));
   }
   return cumulative;
+}
+
+/**
+ * Binary-search lookup of position and bearing at a given distance along a precomputed path.
+ */
+export function samplePointAtDistance(
+  points: GeoCoordinate[],
+  cumulative: number[],
+  targetDist: number
+): DirectionalArrowPoint {
+  if (points.length === 0) {
+    return { lat: 0, lng: 0, bearingDeg: 0 };
+  }
+  if (points.length === 1) {
+    return { lat: points[0].lat, lng: points[0].lng, bearingDeg: 0 };
+  }
+
+  const total = cumulative[cumulative.length - 1] ?? 0;
+  if (total <= 0) {
+    return {
+      lat: points[0].lat,
+      lng: points[0].lng,
+      bearingDeg: computeBearingDegrees(points[0], points[points.length - 1]),
+    };
+  }
+
+  const clamped = Math.max(0, Math.min(total, targetDist));
+  if (clamped >= total) {
+    const prev = points[points.length - 2];
+    const last = points[points.length - 1];
+    return {
+      lat: last.lat,
+      lng: last.lng,
+      bearingDeg: computeBearingDegrees(prev, last),
+    };
+  }
+
+  let lo = 1;
+  let hi = cumulative.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (cumulative[mid] < clamped) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+
+  const segStart = cumulative[lo - 1];
+  const segLen = cumulative[lo] - segStart;
+  const localT = segLen > 0 ? (clamped - segStart) / segLen : 0;
+  const a = points[lo - 1];
+  const b = points[lo];
+  return {
+    lat: a.lat + (b.lat - a.lat) * localT,
+    lng: a.lng + (b.lng - a.lng) * localT,
+    bearingDeg: computeBearingDegrees(a, b),
+  };
 }
 
 export function interpolatePointAlongPath(
@@ -89,40 +225,124 @@ export function interpolatePointAlongPath(
   if (points.length === 1) {
     return { lat: points[0].lat, lng: points[0].lng, bearingDeg: 0 };
   }
-
   const clamped = Math.max(0, Math.min(1, fraction));
   const cumulative = buildCumulativeDistances(points);
-  const total = cumulative[cumulative.length - 1];
-  if (total <= 0) {
-    return {
-      lat: points[0].lat,
-      lng: points[0].lng,
-      bearingDeg: computeBearingDegrees(points[0], points[points.length - 1]),
-    };
+  const total = cumulative[cumulative.length - 1] ?? 0;
+  return samplePointAtDistance(points, cumulative, total * clamped);
+}
+
+export function interpolateRouteTelemetry(
+  points: GeoCoordinate[],
+  fraction: number,
+  options: {
+    totalDistanceKm?: number;
+    totalDurationSeconds?: number;
+    reversing?: boolean;
+    paused?: boolean;
+    cumulative?: number[];
+  } = {}
+): RouteTelemetrySample {
+  const clamped = Math.max(0, Math.min(1, Number.isFinite(fraction) ? fraction : 0));
+  const cumulative = options.cumulative ?? buildCumulativeDistances(points);
+  const totalMeters = cumulative[cumulative.length - 1] ?? 0;
+  const targetDist = totalMeters * clamped;
+  const here = samplePointAtDistance(points, cumulative, targetDist);
+
+  const reversing = Boolean(options.reversing);
+  const paused = Boolean(options.paused);
+
+  const lookAheadMeters = Math.min(80, Math.max(20, totalMeters * 0.015));
+  const probeDist = reversing
+    ? Math.max(0, targetDist - lookAheadMeters)
+    : Math.min(totalMeters, targetDist + lookAheadMeters);
+  let turnDeltaDeg = 0;
+  if (totalMeters > 1 && Math.abs(probeDist - targetDist) > 0.5) {
+    const probePoint = samplePointAtDistance(points, cumulative, probeDist);
+    turnDeltaDeg = reversing
+      ? shortestAngleDelta(probePoint.bearingDeg, here.bearingDeg)
+      : shortestAngleDelta(here.bearingDeg, probePoint.bearingDeg);
   }
 
-  const targetDist = total * clamped;
-  for (let i = 1; i < cumulative.length; i++) {
-    if (cumulative[i] >= targetDist) {
-      const segStart = cumulative[i - 1];
-      const segLen = cumulative[i] - segStart;
-      const localT = segLen > 0 ? (targetDist - segStart) / segLen : 0;
-      const a = points[i - 1];
-      const b = points[i];
-      return {
-        lat: a.lat + (b.lat - a.lat) * localT,
-        lng: a.lng + (b.lng - a.lng) * localT,
-        bearingDeg: computeBearingDegrees(a, b),
-      };
-    }
+  let turnState: TruckTurnState = "straight";
+  if (turnDeltaDeg < -7) turnState = "left";
+  else if (turnDeltaDeg > 7) turnState = "right";
+
+  const totalKm =
+    options.totalDistanceKm && options.totalDistanceKm > 0
+      ? options.totalDistanceKm
+      : Number((totalMeters / 1000).toFixed(1));
+
+  const fallbackAvgKmh = 46;
+  const totalDurationSeconds =
+    options.totalDurationSeconds && options.totalDurationSeconds > 0
+      ? Math.round(options.totalDurationSeconds)
+      : totalKm > 0
+        ? Math.max(60, Math.round((totalKm / fallbackAvgKmh) * 3600))
+        : 60;
+
+  const rawAvgKmh =
+    totalDurationSeconds > 0 ? totalKm / (totalDurationSeconds / 3600) : fallbackAvgKmh;
+  const baseKmh = Math.min(68, Math.max(22, rawAvgKmh || fallbackAvgKmh));
+  const absTurn = Math.abs(turnDeltaDeg);
+
+  let speedKmh = Math.round(baseKmh);
+  if (paused) {
+    speedKmh = 0;
+  } else if (reversing) {
+    speedKmh = absTurn > 7 ? 9 : 12;
+  } else if (absTurn > 14) {
+    speedKmh = Math.round(baseKmh * 0.55);
+  } else if (absTurn > 7) {
+    speedKmh = Math.round(baseKmh * 0.78);
   }
 
-  const prev = points[points.length - 2];
-  const last = points[points.length - 1];
+  let maneuver: TruckManeuverState = "cruising";
+  if (paused) maneuver = "paused";
+  else if (reversing) maneuver = "reversing";
+  else if (turnState === "left") maneuver = "turning_left";
+  else if (turnState === "right") maneuver = "turning_right";
+
+  const coveredKm = Number((totalKm * clamped).toFixed(1));
+  const elapsedSeconds = Math.round(totalDurationSeconds * clamped);
+  const remainingSeconds = Math.max(0, Math.round(totalDurationSeconds * (1 - clamped)));
+
   return {
-    lat: last.lat,
-    lng: last.lng,
-    bearingDeg: computeBearingDegrees(prev, last),
+    lat: here.lat,
+    lng: here.lng,
+    bearingDeg: here.bearingDeg,
+    turnState,
+    turnDeltaDeg,
+    reversing,
+    maneuver,
+    speedKmh,
+    elapsedSeconds,
+    remainingSeconds,
+    coveredKm,
+    totalKm,
+    totalDurationSeconds,
+    progress: clamped,
+  };
+}
+
+/**
+ * Mirrors East/West and adds natural slope pitch + subtle turn banking so N/S curves feel lively.
+ */
+export function computeTruckVisualTransform(
+  bearingDeg: number,
+  turnDeltaDeg = 0,
+  bobPx = 0
+): { flipX: 1 | -1; pitchDeg: number; transform: string } {
+  const normalized = ((Number.isFinite(bearingDeg) ? bearingDeg : 0) % 360 + 360) % 360;
+  const flipX: 1 | -1 = normalized > 180 ? -1 : 1;
+  const rad = (normalized * Math.PI) / 180;
+  const slopePitch = -Math.cos(rad) * 26;
+  const bank = Math.max(-8, Math.min(8, (Number.isFinite(turnDeltaDeg) ? turnDeltaDeg : 0) * 0.25));
+  const pitchDeg = Math.round((slopePitch + bank) * 10) / 10;
+  const y = Number.isFinite(bobPx) ? bobPx : 0;
+  return {
+    flipX,
+    pitchDeg,
+    transform: `translateY(${y.toFixed(1)}px) scaleX(${flipX}) rotate(${pitchDeg}deg)`,
   };
 }
 
@@ -139,55 +359,74 @@ export function sampleDirectionalArrows(
   const arrows: DirectionalArrowPoint[] = [];
   for (let i = 1; i <= count; i++) {
     const frac = i / (count + 1);
-    arrows.push(interpolatePointAlongPath(points, frac));
+    arrows.push(samplePointAtDistance(points, cumulative, total * frac));
   }
   return arrows;
 }
 
 /**
- * Photorealistic 3D semi-trailer truck marker (/images/truck-3d-model.png) rendered directly
- * on the map with ground contact shadow, no cartoon circle badge, East/West mirroring, and a
- * subtle directional road-compass indicator underneath rotated to exact `bearingDeg`.
+ * Online 3D truck marker (with automatic local Scania fallback + inline SVG fallback) featuring
+ * zoom-responsive compact sizing, directional compass arrow, headlight cones, blinking amber
+ * turn signals, white/red reverse lamps, and pulsing REV badge for direct 60 FPS DOM updates.
  */
 export function build3DTruckMarkerHtml({
   bearingDeg,
   primaryColor = "#2563EB",
   status,
   label,
-  size = 78,
+  size = 44,
+  turnState = "straight",
+  reversing = false,
+  turnDeltaDeg = 0,
+  showLabel = true,
 }: Truck3DMarkerOptions): string {
   const normalized = ((Number.isFinite(bearingDeg) ? Math.round(bearingDeg) : 0) % 360 + 360) % 360;
-  const flipX = normalized > 180 ? -1 : 1;
+  const visual = computeTruckVisualTransform(normalized, turnDeltaDeg, 0);
   const isMoving =
     status === "EN_ROUTE" || status === "JOURNEY_STARTED" || status === "ACTIVE" || !status;
   const accent = escapeHtml(primaryColor);
   const safeLabel = label ? escapeHtml(label) : "";
-  const w = Math.max(60, Math.round(size));
-  const h = Math.round(w * (142 / 260));
+  const w = Math.max(22, Math.round(size));
+  const h = Math.round(w * 0.72);
   const containerH = h + 12;
+  const leftBlinkClass = turnState === "left" ? "lodbod-turn-blink" : "";
+  const rightBlinkClass = turnState === "right" ? "lodbod-turn-blink" : "";
 
-  return `<div style="position:relative;width:${w}px;height:${containerH}px;display:flex;align-items:center;justify-content:center;pointer-events:auto;">
-  <svg width="${w}" height="${containerH}" viewBox="0 0 80 56" style="position:absolute;inset:0;overflow:visible;pointer-events:none;">
-    <g transform="translate(40,31) rotate(${normalized})">
-      <ellipse cx="0" cy="0" rx="22" ry="11" fill="${isMoving ? accent : "#64748B"}" fill-opacity="0.18" stroke="${accent}" stroke-width="1.4" stroke-opacity="${isMoving ? "0.65" : "0.4"}"/>
-      <path d="M0 -18 L5 -9 L0 -11.5 L-5 -9 Z" fill="${accent}" stroke="#FFFFFF" stroke-width="0.9"/>
+  return `<div data-role="truck-root" data-reversing="${reversing ? "true" : "false"}" data-turn="${turnState}" data-zoom-size="${w}" style="position:relative;width:${w}px;height:${containerH}px;display:flex;align-items:center;justify-content:center;pointer-events:auto;">
+  <svg data-role="truck-svg" width="${w}" height="${containerH}" viewBox="0 0 80 80" style="position:absolute;inset:0;overflow:visible;pointer-events:none;">
+    <g data-role="truck-compass" transform="translate(40,40) rotate(${normalized})">
+      <ellipse cx="0" cy="0" rx="22" ry="12" fill="${isMoving ? accent : "#64748B"}" fill-opacity="0.16" stroke="${reversing ? "#DC2626" : accent}" stroke-width="1.5" stroke-opacity="${isMoving ? "0.7" : "0.4"}"/>
+      <g data-role="headlights" style="opacity:${reversing ? "0" : isMoving ? "0.85" : "0.25"};">
+        <polygon points="-7,-14 -14,-34 -1,-34" fill="#FEF08A" fill-opacity="0.34"/>
+        <polygon points="7,-14 1,-34 14,-34" fill="#FEF08A" fill-opacity="0.34"/>
+      </g>
+      <g data-role="reverse-lights" style="opacity:${reversing ? "1" : "0"};">
+        <line x1="-10" y1="15" x2="10" y2="15" stroke="#EF4444" stroke-width="3.2" stroke-linecap="round"/>
+        <polygon points="-8,15 -14,32 -1,32" fill="#FFFFFF" fill-opacity="0.55"/>
+        <polygon points="8,15 1,32 14,32" fill="#FFFFFF" fill-opacity="0.55"/>
+      </g>
+      <circle data-role="blinker-left" class="${leftBlinkClass}" cx="-13" cy="-10" r="3.4" fill="#F59E0B" stroke="#78350F" stroke-width="0.7" style="opacity:${turnState === "left" ? "1" : "0"};"/>
+      <circle data-role="blinker-right" class="${rightBlinkClass}" cx="13" cy="-10" r="3.4" fill="#F59E0B" stroke="#78350F" stroke-width="0.7" style="opacity:${turnState === "right" ? "1" : "0"};"/>
+      <path d="M0 -21 L5.5 -11 L0 -13.5 L-5.5 -11 Z" fill="${reversing ? "#DC2626" : accent}" stroke="#FFFFFF" stroke-width="0.9"/>
     </g>
   </svg>
   <img
-    src="${TRUCK_3D_MODEL_SRC}"
-    alt="3D Semi-Trailer Truck"
+    data-role="truck-img"
+    src="${escapeHtml(TRUCK_3D_MODEL_SRC)}"
+    alt="3D Freight Truck"
     width="${w}"
     height="${h}"
     draggable="false"
-    style="position:relative;width:${w}px;height:${h}px;object-fit:contain;transform:scaleX(${flipX});filter:drop-shadow(0 6px 7px rgba(15,23,42,0.52));pointer-events:auto;"
-    onerror="this.style.display='none';if(this.nextElementSibling){this.nextElementSibling.style.display='block';}"
+    style="position:relative;width:${w}px;height:${h}px;object-fit:contain;transform:${visual.transform};transform-origin:center center;will-change:transform;filter:drop-shadow(0 4px 5px rgba(15,23,42,0.45));pointer-events:auto;"
+    onerror="if(!this.dataset.fb){this.dataset.fb='1';this.src='${TRUCK_3D_MODEL_FALLBACK}';}else{this.style.display='none';if(this.nextElementSibling){this.nextElementSibling.style.display='block';}}"
   />
-  <svg width="36" height="36" viewBox="0 0 24 24" style="display:none;position:relative;fill:${accent};">
+  <svg width="28" height="28" viewBox="0 0 24 24" style="display:none;position:relative;fill:${accent};">
     <path d="M3 6h11v9H3V6zm12 3h3l3 3.5V15h-6V9zm-9 8a2 2 0 1 1 0 4 2 2 0 0 1 0-4zm12 0a2 2 0 1 1 0 4 2 2 0 0 1 0-4z"/>
   </svg>
+  <div data-role="rev-badge" class="${reversing ? "lodbod-rev-badge" : ""}" style="position:absolute;top:-11px;left:50%;transform:translateX(-50%);background:#DC2626;color:#FFFFFF;font-size:9px;font-weight:800;letter-spacing:0.04em;padding:0 5px;border-radius:999px;border:1px solid #FFFFFF;box-shadow:0 2px 4px rgba(15,23,42,0.35);line-height:13px;display:${reversing ? "block" : "none"};pointer-events:none;">REV</div>
   ${
     safeLabel
-      ? `<div style="position:absolute;bottom:-12px;left:50%;transform:translateX(-50%);background:rgba(15,23,42,0.92);color:#FFFFFF;font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;white-space:nowrap;border:1px solid rgba(255,255,255,0.75);box-shadow:0 2px 5px rgba(15,23,42,0.35);line-height:14px;">${safeLabel}</div>`
+      ? `<div data-role="truck-label" style="position:absolute;bottom:-11px;left:50%;transform:translateX(-50%);background:rgba(15,23,42,0.92);color:#FFFFFF;font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;white-space:nowrap;border:1px solid rgba(255,255,255,0.75);box-shadow:0 2px 5px rgba(15,23,42,0.35);line-height:14px;display:${showLabel ? "block" : "none"};pointer-events:none;">${safeLabel}</div>`
       : ""
   }
 </div>`;

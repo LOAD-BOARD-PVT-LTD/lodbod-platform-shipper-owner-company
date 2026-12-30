@@ -30,12 +30,20 @@ import { color } from "@/core/theme/tokens";
 import { bffFetch } from "@/features/shared/utils/bffClient";
 import {
   build3DTruckMarkerHtml,
+  buildCumulativeDistances,
   buildDirectionalArrowHtml,
   buildLocationPinHtml,
   buildPoiMarkerHtml,
   buildUserGpsMarkerHtml,
-  interpolatePointAlongPath,
+  computeTruckVisualTransform,
+  computeZoomScaledTruckSize,
+  formatClockDuration,
+  interpolateRouteTelemetry,
+  lerpAngleDegrees,
   sampleDirectionalArrows,
+  type RouteTelemetrySample,
+  type TruckManeuverState,
+  type TruckTurnState,
 } from "@/features/shared/utils/map3dTruck";
 export { haversineMeters } from "@/features/shared/utils/geoMath";
 
@@ -150,9 +158,13 @@ function create3DTruckIcon(opts: {
   status?: string;
   label?: string;
   size?: number;
+  turnState?: TruckTurnState;
+  reversing?: boolean;
+  turnDeltaDeg?: number;
+  showLabel?: boolean;
 }) {
-  const size = opts.size ?? 78;
-  const height = Math.round(size * (142 / 260)) + 12;
+  const size = Math.max(22, Math.round(opts.size ?? 44));
+  const height = Math.round(size * 0.72) + 12;
   return L.divIcon({
     className: "lodbod-3d-truck",
     iconSize: [size, height],
@@ -193,15 +205,23 @@ function createUserGpsIcon() {
 function MapEventBridge({
   onMapClick,
   onBoundsChange,
+  onZoomChange,
   persistKey,
 }: {
   onMapClick?: (coord: GeoCoordinate) => void;
   onBoundsChange?: (bounds: MapBounds) => void;
+  onZoomChange?: (zoom: number) => void;
   persistKey?: string;
 }) {
   const map = useMapEvents({
     click(e) {
       onMapClick?.({ lat: e.latlng.lat, lng: e.latlng.lng });
+    },
+    zoom() {
+      onZoomChange?.(Math.round(map.getZoom() * 2) / 2);
+    },
+    zoomend() {
+      onZoomChange?.(Math.round(map.getZoom() * 2) / 2);
     },
     moveend() {
       const b = map.getBounds();
@@ -293,32 +313,450 @@ function MapViewportController({
   return null;
 }
 
-function PlaybackCameraController({
-  truckPoint,
-  followActive,
-  zoomTarget,
+interface HudTelemetryState extends RouteTelemetrySample {
+  etaClockText: string;
+  zoom: number;
+}
+
+const MANEUVER_META: Record<TruckManeuverState, { label: string; color: string }> = {
+  cruising: { label: "Cruising", color: "#22C55E" },
+  turning_left: { label: "Turning Left", color: "#F59E0B" },
+  turning_right: { label: "Turning Right", color: "#F59E0B" },
+  reversing: { label: "Reversing", color: "#EF4444" },
+  paused: { label: "Paused", color: "#94A3B8" },
+};
+
+function applyTruckDomSize(marker: L.Marker, zoom: number, showLabel: boolean) {
+  const wrapper = marker.getElement();
+  if (!wrapper) return;
+  const w = computeZoomScaledTruckSize(zoom);
+  const h = Math.round(w * 0.72);
+  const containerH = h + 12;
+
+  wrapper.style.width = `${w}px`;
+  wrapper.style.height = `${containerH}px`;
+  wrapper.style.marginLeft = `${-w / 2}px`;
+  wrapper.style.marginTop = `${-Math.round(containerH * 0.56)}px`;
+
+  const root = wrapper.querySelector<HTMLElement>('[data-role="truck-root"]');
+  if (root) {
+    root.style.width = `${w}px`;
+    root.style.height = `${containerH}px`;
+    root.dataset.zoomSize = String(w);
+  }
+  const svg = wrapper.querySelector<SVGSVGElement>('[data-role="truck-svg"]');
+  if (svg) {
+    svg.setAttribute("width", String(w));
+    svg.setAttribute("height", String(containerH));
+  }
+  const img = wrapper.querySelector<HTMLImageElement>('[data-role="truck-img"]');
+  if (img) {
+    img.style.width = `${w}px`;
+    img.style.height = `${h}px`;
+    img.setAttribute("width", String(w));
+    img.setAttribute("height", String(h));
+  }
+  const labelEl = wrapper.querySelector<HTMLElement>('[data-role="truck-label"]');
+  if (labelEl) {
+    labelEl.style.display = showLabel ? "block" : "none";
+  }
+}
+
+function applyTruckDomTelemetry(
+  marker: L.Marker,
+  sample: RouteTelemetrySample,
+  smoothedBearing: number,
+  playing: boolean,
+  bobPx: number,
+  primaryColor: string
+) {
+  const wrapper = marker.getElement();
+  if (!wrapper) return;
+
+  const root = wrapper.querySelector<HTMLElement>('[data-role="truck-root"]');
+  if (root) {
+    root.dataset.reversing = sample.reversing ? "true" : "false";
+    root.dataset.turn = sample.turnState;
+  }
+
+  const compass = wrapper.querySelector<SVGGElement>('[data-role="truck-compass"]');
+  if (compass) {
+    compass.setAttribute(
+      "transform",
+      `translate(40,40) rotate(${Math.round(smoothedBearing)})`
+    );
+    const ring = compass.querySelector("ellipse");
+    if (ring) {
+      ring.setAttribute("stroke", sample.reversing ? "#DC2626" : primaryColor);
+      ring.setAttribute("stroke-opacity", playing ? "0.75" : "0.4");
+    }
+    const arrow = compass.querySelector("path");
+    if (arrow) {
+      arrow.setAttribute("fill", sample.reversing ? "#DC2626" : primaryColor);
+    }
+  }
+
+  const img = wrapper.querySelector<HTMLImageElement>('[data-role="truck-img"]');
+  if (img) {
+    img.style.transform = computeTruckVisualTransform(
+      smoothedBearing,
+      sample.turnDeltaDeg,
+      bobPx
+    ).transform;
+  }
+
+  const headlights = wrapper.querySelector<SVGGElement>('[data-role="headlights"]');
+  if (headlights) {
+    headlights.style.opacity = sample.reversing ? "0" : playing ? "0.85" : "0.25";
+  }
+
+  const reverseLights = wrapper.querySelector<SVGGElement>('[data-role="reverse-lights"]');
+  if (reverseLights) {
+    reverseLights.style.opacity = sample.reversing ? "1" : "0";
+  }
+
+  const leftBlinker = wrapper.querySelector<SVGCircleElement>('[data-role="blinker-left"]');
+  if (leftBlinker) {
+    const active = sample.turnState === "left" && playing;
+    leftBlinker.style.opacity = active ? "1" : "0";
+    leftBlinker.classList.toggle("lodbod-turn-blink", active);
+  }
+
+  const rightBlinker = wrapper.querySelector<SVGCircleElement>('[data-role="blinker-right"]');
+  if (rightBlinker) {
+    const active = sample.turnState === "right" && playing;
+    rightBlinker.style.opacity = active ? "1" : "0";
+    rightBlinker.classList.toggle("lodbod-turn-blink", active);
+  }
+
+  const revBadge = wrapper.querySelector<HTMLElement>('[data-role="rev-badge"]');
+  if (revBadge) {
+    revBadge.style.display = sample.reversing ? "block" : "none";
+    revBadge.classList.toggle("lodbod-rev-badge", sample.reversing && playing);
+  }
+
+  const labelEl = wrapper.querySelector<HTMLElement>('[data-role="truck-label"]');
+  if (labelEl) {
+    labelEl.textContent = sample.reversing
+      ? `REV · ${sample.coveredKm.toFixed(1)} km`
+      : `${sample.speedKmh} km/h`;
+  }
+}
+
+function formatEtaClock(remainingSeconds: number): string {
+  try {
+    return new Date(Date.now() + Math.max(0, remainingSeconds) * 1000).toLocaleTimeString(
+      [],
+      { hour: "2-digit", minute: "2-digit" }
+    );
+  } catch {
+    return "--:--";
+  }
+}
+
+function SmoothRouteTruckLayer({
+  path,
+  pathKey,
+  visible,
+  playing,
+  reversing,
+  speed,
+  followTruck,
+  primaryColor,
+  totalDistanceKm,
+  totalDurationSeconds,
+  routeSource,
+  fuelLitres,
+  fuelCostNpr,
+  resetNonce,
   zoomRequestNonce,
+  onTelemetryUpdate,
+  onDirectionAutoStop,
 }: {
-  truckPoint: { lat: number; lng: number } | null;
-  followActive: boolean;
-  zoomTarget: GeoCoordinate | null;
+  path: GeoCoordinate[];
+  pathKey: string;
+  visible: boolean;
+  playing: boolean;
+  reversing: boolean;
+  speed: number;
+  followTruck: boolean;
+  primaryColor: string;
+  totalDistanceKm?: number;
+  totalDurationSeconds?: number;
+  routeSource?: "osrm" | "fallback";
+  fuelLitres?: number;
+  fuelCostNpr?: number;
+  resetNonce: number;
   zoomRequestNonce: number;
+  onTelemetryUpdate: (telemetry: HudTelemetryState | null) => void;
+  onDirectionAutoStop: () => void;
 }) {
   const map = useMap();
+  const cumulative = useMemo(() => buildCumulativeDistances(path), [path]);
+
+  const markerRef = useRef<L.Marker | null>(null);
+  const progressRef = useRef(0.01);
+  const displayBearingRef = useRef<number | null>(null);
+  const lastFrameTsRef = useRef(0);
+  const lastHudEmitTsRef = useRef(0);
   const lastZoomNonceRef = useRef(0);
+  const isZoomingRef = useRef(false);
+  const rafIdRef = useRef<number | null>(null);
+
+  const onTelemetryRef = useRef(onTelemetryUpdate);
+  const onAutoStopRef = useRef(onDirectionAutoStop);
+  const stateRef = useRef({
+    playing,
+    reversing,
+    speed,
+    followTruck,
+    primaryColor,
+    totalDistanceKm,
+    totalDurationSeconds,
+  });
 
   useEffect(() => {
-    if (zoomRequestNonce > 0 && zoomRequestNonce !== lastZoomNonceRef.current && zoomTarget) {
+    onTelemetryRef.current = onTelemetryUpdate;
+    onAutoStopRef.current = onDirectionAutoStop;
+    stateRef.current = {
+      playing,
+      reversing,
+      speed,
+      followTruck,
+      primaryColor,
+      totalDistanceKm,
+      totalDurationSeconds,
+    };
+  }, [
+    onTelemetryUpdate,
+    onDirectionAutoStop,
+    playing,
+    reversing,
+    speed,
+    followTruck,
+    primaryColor,
+    totalDistanceKm,
+    totalDurationSeconds,
+  ]);
+
+  // Reset progress only when Reset is clicked or the underlying route coordinates actually change
+  useEffect(() => {
+    progressRef.current = 0.01;
+    displayBearingRef.current = null;
+    lastHudEmitTsRef.current = 0;
+  }, [resetNonce, pathKey]);
+
+  // Track active zoom animation so camera follow never interrupts Leaflet zoom transitions
+  useEffect(() => {
+    const onZoomStart = () => {
+      isZoomingRef.current = true;
+    };
+    const onZoomEnd = () => {
+      isZoomingRef.current = false;
+      lastHudEmitTsRef.current = 0;
+    };
+    map.on("zoomstart", onZoomStart);
+    map.on("zoomend", onZoomEnd);
+    return () => {
+      map.off("zoomstart", onZoomStart);
+      map.off("zoomend", onZoomEnd);
+      isZoomingRef.current = false;
+    };
+  }, [map]);
+
+  // Jump immediately to street zoom 19x around the truck (or route start)
+  useEffect(() => {
+    if (zoomRequestNonce > 0 && zoomRequestNonce !== lastZoomNonceRef.current) {
       lastZoomNonceRef.current = zoomRequestNonce;
-      map.setView([zoomTarget.lat, zoomTarget.lng], 19, { animate: true });
+      const target = markerRef.current
+        ? markerRef.current.getLatLng()
+        : path[0]
+          ? L.latLng(path[0].lat, path[0].lng)
+          : null;
+      if (target) {
+        map.setView(target, 19, { animate: true });
+      }
     }
-  }, [map, zoomRequestNonce, zoomTarget]);
+  }, [map, zoomRequestNonce, path]);
 
+  // Mount one persistent L.marker and rescale directly on zoom without recreating DOM
   useEffect(() => {
-    if (followActive && truckPoint) {
-      map.panTo([truckPoint.lat, truckPoint.lng], { animate: true, duration: 0.18 });
+    if (!visible || path.length < 2) {
+      if (markerRef.current) {
+        markerRef.current.remove();
+        markerRef.current = null;
+      }
+      return;
     }
-  }, [map, followActive, truckPoint]);
+
+    const startProgress =
+      reversing && progressRef.current <= 0.02 ? 0.5 : progressRef.current;
+    progressRef.current = startProgress;
+
+    const initialSample = interpolateRouteTelemetry(path, startProgress, {
+      totalDistanceKm: stateRef.current.totalDistanceKm,
+      totalDurationSeconds: stateRef.current.totalDurationSeconds,
+      reversing: stateRef.current.reversing,
+      paused: !stateRef.current.playing,
+      cumulative,
+    });
+    displayBearingRef.current = initialSample.bearingDeg;
+
+    const initialZoom = map.getZoom();
+    const initialSize = computeZoomScaledTruckSize(initialZoom);
+    const marker = L.marker([initialSample.lat, initialSample.lng], {
+      icon: create3DTruckIcon({
+        bearingDeg: initialSample.bearingDeg,
+        primaryColor: stateRef.current.primaryColor,
+        status: "EN_ROUTE",
+        label: initialSample.reversing
+          ? `REV · ${initialSample.coveredKm.toFixed(1)} km`
+          : `${initialSample.speedKmh} km/h`,
+        size: initialSize,
+        turnState: initialSample.turnState,
+        reversing: initialSample.reversing,
+        turnDeltaDeg: initialSample.turnDeltaDeg,
+        showLabel: initialZoom >= 12,
+      }),
+      zIndexOffset: 650,
+    }).addTo(map);
+
+    const popupLines = [
+      `<div style="min-width:160px;">`,
+      `<div style="font-weight:700;color:${color.TEXT_COLOR};">3D Freight Route Preview</div>`,
+      routeSource
+        ? `<div>Mode: ${routeSource === "osrm" ? "OSRM Driving Road" : "Est. Highway"}</div>`
+        : `<div>Directional corridor from Pickup to Delivery</div>`,
+      totalDistanceKm ? `<div>Distance: ${totalDistanceKm} km</div>` : "",
+      fuelLitres
+        ? `<div>Est. Fuel: ${fuelLitres}L${fuelCostNpr ? ` (NPR ${fuelCostNpr.toLocaleString()})` : ""}</div>`
+        : "",
+      `</div>`,
+    ].join("");
+    marker.bindPopup(popupLines);
+
+    markerRef.current = marker;
+    applyTruckDomSize(marker, initialZoom, initialZoom >= 12);
+
+    const handleZoomResize = () => {
+      if (markerRef.current) {
+        const z = map.getZoom();
+        applyTruckDomSize(markerRef.current, z, z >= 12);
+      }
+    };
+    map.on("zoom zoomend", handleZoomResize);
+
+    return () => {
+      map.off("zoom zoomend", handleZoomResize);
+      marker.remove();
+      if (markerRef.current === marker) {
+        markerRef.current = null;
+      }
+    };
+    // Only remount when visibility or underlying route geometry changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map, visible, path, cumulative, routeSource, totalDistanceKm, fuelLitres, fuelCostNpr]);
+
+  // If reversing is toggled on while parked near origin, hop to midpoint so reverse motion is visible
+  useEffect(() => {
+    if (visible && reversing && progressRef.current <= 0.02) {
+      progressRef.current = 0.5;
+      lastHudEmitTsRef.current = 0;
+    }
+  }, [visible, reversing]);
+
+  // Force immediate HUD emission on play/pause/reverse state flips
+  useEffect(() => {
+    lastHudEmitTsRef.current = 0;
+  }, [playing, reversing, speed]);
+
+  // Dedicated 60 FPS requestAnimationFrame loop driving position, smooth bearing, blinkers, and camera follow
+  useEffect(() => {
+    if (!visible || path.length < 2) return;
+    lastFrameTsRef.current = 0;
+
+    const tick = (now: number) => {
+      const marker = markerRef.current;
+      if (!marker) {
+        rafIdRef.current = requestAnimationFrame(tick);
+        return;
+      }
+
+      const dt =
+        lastFrameTsRef.current > 0
+          ? Math.min(0.05, Math.max(0, (now - lastFrameTsRef.current) / 1000))
+          : 0.016;
+      lastFrameTsRef.current = now;
+
+      const s = stateRef.current;
+      const preSample = interpolateRouteTelemetry(path, progressRef.current, {
+        totalDistanceKm: s.totalDistanceKm,
+        totalDurationSeconds: s.totalDurationSeconds,
+        reversing: s.reversing,
+        paused: !s.playing,
+        cumulative,
+      });
+
+      if (s.playing) {
+        const baseRate = 1 / 48; // 48s full route cycle at 1x speed
+        const curveFactor = Math.abs(preSample.turnDeltaDeg) > 14 ? 0.72 : 1;
+        const revFactor = s.reversing ? 0.5 : 1;
+        const dir = s.reversing ? -1 : 1;
+        const nextProgress = progressRef.current + dir * baseRate * s.speed * curveFactor * revFactor * dt;
+
+        if (s.reversing && nextProgress <= 0.002) {
+          progressRef.current = 0.002;
+          lastHudEmitTsRef.current = 0;
+          onAutoStopRef.current();
+        } else if (!s.reversing && nextProgress >= 0.998) {
+          progressRef.current = 0.002;
+        } else {
+          progressRef.current = Math.max(0.002, Math.min(0.998, nextProgress));
+        }
+      }
+
+      const sample = interpolateRouteTelemetry(path, progressRef.current, {
+        totalDistanceKm: s.totalDistanceKm,
+        totalDurationSeconds: s.totalDurationSeconds,
+        reversing: s.reversing,
+        paused: !s.playing,
+        cumulative,
+      });
+
+      const currentBearing = displayBearingRef.current ?? sample.bearingDeg;
+      const smoothAlpha = 1 - Math.exp(-9 * dt);
+      const nextBearing = lerpAngleDegrees(currentBearing, sample.bearingDeg, smoothAlpha);
+      displayBearingRef.current = nextBearing;
+
+      const bobPx = s.playing ? Math.sin(now * 0.018) * 0.9 : 0;
+
+      marker.setLatLng([sample.lat, sample.lng]);
+      applyTruckDomTelemetry(marker, sample, nextBearing, s.playing, bobPx, s.primaryColor);
+
+      if (s.followTruck && s.playing && !isZoomingRef.current) {
+        map.panTo([sample.lat, sample.lng], { animate: false, noMoveStart: true });
+      }
+
+      if (lastHudEmitTsRef.current === 0 || now - lastHudEmitTsRef.current >= 200) {
+        lastHudEmitTsRef.current = now;
+        onTelemetryRef.current({
+          ...sample,
+          etaClockText: formatEtaClock(sample.remainingSeconds),
+          zoom: Math.round(map.getZoom()),
+        });
+      }
+
+      rafIdRef.current = requestAnimationFrame(tick);
+    };
+
+    rafIdRef.current = requestAnimationFrame(tick);
+    return () => {
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+    };
+  }, [map, visible, path, cumulative]);
 
   return null;
 }
@@ -396,22 +834,32 @@ export default function MapCanvasInner({
     [persistKey]
   );
 
+  const waypointsKey = useMemo(
+    () => routePoints.map((p) => `${p.lat.toFixed(5)},${p.lng.toFixed(5)}`).join(";"),
+    [routePoints]
+  );
+
+  const stableRoutePoints = useMemo<GeoCoordinate[]>(() => {
+    if (!waypointsKey) return [];
+    return waypointsKey
+      .split(";")
+      .map((pair) => {
+        const [latStr, lngStr] = pair.split(",");
+        return { lat: Number(latStr), lng: Number(lngStr) };
+      })
+      .filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng));
+  }, [waypointsKey]);
+
   const shouldAutoRoute =
-    (autoRoute ?? true) && routePoints.length >= 2 && routePoints.length <= 10;
-  const shouldFitBounds = fitBounds ?? (routePoints.length >= 2 && !onMapClick);
+    (autoRoute ?? true) && stableRoutePoints.length >= 2 && stableRoutePoints.length <= 10;
+  const shouldFitBounds = fitBounds ?? (stableRoutePoints.length >= 2 && !onMapClick);
   const canShowPlayback =
     allowRoutePlayback &&
     (showRouteTruck ?? true) &&
-    routePoints.length >= 2 &&
+    stableRoutePoints.length >= 2 &&
     vehicles.length === 0;
 
-  const routeKey = useMemo(
-    () =>
-      `${routePoints
-        .map((p) => `${p.lat.toFixed(5)},${p.lng.toFixed(5)}`)
-        .join(";")}|alt=${requestAlternatives}|steps=${requestSteps}`,
-    [routePoints, requestAlternatives, requestSteps]
-  );
+  const routeKey = `${waypointsKey}|alt=${requestAlternatives}|steps=${requestSteps}`;
 
   const onRouteResolvedRef = useRef(onRouteResolved);
   useEffect(() => {
@@ -424,13 +872,13 @@ export default function MapCanvasInner({
   } | null>(null);
 
   useEffect(() => {
-    if (!shouldAutoRoute || !routeKey) return;
+    if (!shouldAutoRoute || !routeKey || stableRoutePoints.length < 2) return;
     const controller = new AbortController();
 
     bffFetch<RoadRouteResult>("geo/route", {
       method: "POST",
       body: {
-        waypoints: routePoints,
+        waypoints: stableRoutePoints,
         alternatives: requestAlternatives,
         steps: requestSteps,
       },
@@ -464,7 +912,7 @@ export default function MapCanvasInner({
     return () => {
       controller.abort();
     };
-  }, [shouldAutoRoute, routeKey, routePoints, requestAlternatives, requestSteps]);
+  }, [shouldAutoRoute, routeKey, stableRoutePoints, requestAlternatives, requestSteps]);
 
   const activeRoute = shouldAutoRoute && resolvedState?.key === routeKey ? resolvedState.route : null;
   const routeLoading = shouldAutoRoute && resolvedState?.key !== routeKey;
@@ -475,34 +923,30 @@ export default function MapCanvasInner({
     return activeRoute.alternatives?.find((a) => a.id === effectiveSelectedId) ?? null;
   }, [activeRoute, effectiveSelectedId]);
 
-  const displayPath = selectedAltOption?.geometry ?? activeRoute?.geometry ?? routePoints;
+  const displayPath = selectedAltOption?.geometry ?? activeRoute?.geometry ?? stableRoutePoints;
   const displayDistanceKm = selectedAltOption?.distanceKm ?? activeRoute?.distanceKm;
   const displayDurationText = selectedAltOption?.durationText ?? activeRoute?.durationText;
   const displayFuel = selectedAltOption?.fuelEstimate ?? activeRoute?.fuelEstimate;
 
+  const [currentZoom, setCurrentZoom] = useState<number>(initialViewport.zoom);
+  const [playbackStarted, setPlaybackStarted] = useState(false);
   const [playbackActive, setPlaybackActive] = useState(false);
+  const [reversing, setReversing] = useState(false);
   const [speedIndex, setSpeedIndex] = useState<number>(2); // default 0.5x for smooth tracking
-  const [playbackProgress, setPlaybackProgress] = useState(0);
   const [followTruck, setFollowTruck] = useState(true);
+  const [resetNonce, setResetNonce] = useState(0);
   const [zoomRequestNonce, setZoomRequestNonce] = useState(0);
+  const [hudTelemetry, setHudTelemetry] = useState<HudTelemetryState | null>(null);
 
   const playbackSpeed = PLAYBACK_SPEEDS[speedIndex] ?? 0.5;
-  const hasPlaybackTruck = canShowPlayback && (playbackActive || playbackProgress > 0) && displayPath.length >= 2;
-
-  useEffect(() => {
-    if (!canShowPlayback || !playbackActive || displayPath.length < 2) return;
-    const timer = setInterval(() => {
-      setPlaybackProgress((prev) => {
-        const next = prev + 0.0018 * playbackSpeed;
-        return next >= 0.99 ? 0.01 : next;
-      });
-    }, 60);
-    return () => clearInterval(timer);
-  }, [canShowPlayback, playbackActive, playbackSpeed, displayPath.length]);
+  const hasPlaybackTruck = canShowPlayback && playbackStarted && displayPath.length >= 2;
 
   const stopPlayback = () => {
     setPlaybackActive(false);
-    setPlaybackProgress(0);
+    setPlaybackStarted(false);
+    setReversing(false);
+    setHudTelemetry(null);
+    setResetNonce((n) => n + 1);
   };
 
   const directionalArrows = useMemo(() => {
@@ -510,11 +954,7 @@ export default function MapCanvasInner({
     return sampleDirectionalArrows(displayPath, 6);
   }, [showDirectionArrows, displayPath]);
 
-  const animatedTruckPoint = useMemo(() => {
-    if (!hasPlaybackTruck) return null;
-    const clamped = Math.max(0.01, Math.min(0.99, playbackProgress));
-    return interpolatePointAlongPath(displayPath, clamped);
-  }, [hasPlaybackTruck, displayPath, playbackProgress]);
+  const maneuverMeta = hudTelemetry ? MANEUVER_META[hudTelemetry.maneuver] : null;
 
   const clusteredVehicles = useMemo(() => {
     if (vehicles.length <= 8 || clusterGridDegrees <= 0) {
@@ -639,6 +1079,66 @@ export default function MapCanvasInner({
         </div>
       )}
 
+      {hasPlaybackTruck && hudTelemetry && maneuverMeta && (
+        <div
+          data-testid="route-telemetry-hud"
+          style={{
+            position: "absolute",
+            top: 10,
+            left: 52,
+            zIndex: 500,
+            background: "rgba(15, 23, 42, 0.9)",
+            color: "#FFFFFF",
+            backdropFilter: "blur(6px)",
+            borderRadius: 10,
+            padding: "4px 9px",
+            fontSize: 10.5,
+            fontWeight: 600,
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            flexWrap: "nowrap",
+            whiteSpace: "nowrap",
+            overflow: "hidden",
+            maxWidth: "calc(100% - 255px)",
+            boxShadow: "0 4px 12px rgba(15, 23, 42, 0.32)",
+            fontVariantNumeric: "tabular-nums",
+            pointerEvents: "none",
+          }}
+        >
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+            <span
+              style={{
+                width: 7,
+                height: 7,
+                borderRadius: "50%",
+                background: maneuverMeta.color,
+                display: "inline-block",
+              }}
+            />
+            <span>{maneuverMeta.label}</span>
+          </span>
+          <span style={{ opacity: 0.35 }}>|</span>
+          <span>
+            Elapsed <strong>{formatClockDuration(hudTelemetry.elapsedSeconds)}</strong>
+          </span>
+          <span style={{ opacity: 0.35 }}>|</span>
+          <span>
+            ETA <strong>{hudTelemetry.etaClockText}</strong> ({formatClockDuration(hudTelemetry.remainingSeconds)})
+          </span>
+          <span style={{ opacity: 0.35 }}>|</span>
+          <span>
+            {hudTelemetry.coveredKm.toFixed(1)}/{hudTelemetry.totalKm.toFixed(1)} km
+          </span>
+          <span style={{ opacity: 0.35 }}>|</span>
+          <span>
+            <strong>{hudTelemetry.speedKmh} km/h</strong>
+          </span>
+          <span style={{ opacity: 0.35 }}>|</span>
+          <span style={{ opacity: 0.85 }}>Z{hudTelemetry.zoom}</span>
+        </div>
+      )}
+
       {canShowPlayback && displayPath.length >= 2 && (
         <div
           className="lodbod-playback-controls"
@@ -665,7 +1165,7 @@ export default function MapCanvasInner({
               if (playbackActive) {
                 setPlaybackActive(false);
               } else {
-                setPlaybackProgress((prev) => (prev >= 0.98 ? 0.01 : Math.max(0.01, prev)));
+                setPlaybackStarted(true);
                 setPlaybackActive(true);
               }
             }}
@@ -684,14 +1184,46 @@ export default function MapCanvasInner({
               whiteSpace: "nowrap",
             }}
           >
-            <span>{playbackActive ? "⏸ Pause" : playbackProgress > 0 ? "▶ Resume" : "▶ Play Truck"}</span>
-            {(playbackActive || playbackProgress > 0) && (
-              <span style={{ opacity: 0.95 }}>{Math.round(playbackProgress * 100)}%</span>
+            <span>
+              {playbackActive ? "⏸ Pause" : playbackStarted ? "▶ Resume" : "▶ Play Truck"}
+            </span>
+            {playbackStarted && (
+              <span style={{ opacity: 0.95 }}>
+                {Math.round((hudTelemetry?.progress ?? 0) * 100)}%
+              </span>
             )}
           </button>
 
-          {(playbackActive || playbackProgress > 0) && (
+          {playbackStarted && (
             <>
+              <button
+                type="button"
+                data-testid="playback-reverse-btn"
+                aria-label="Toggle reverse playback"
+                aria-pressed={reversing}
+                title={reversing ? "Switch to forward driving" : "Reverse truck along route"}
+                onClick={() => {
+                  const nextRev = !reversing;
+                  setReversing(nextRev);
+                  if (!playbackActive) {
+                    setPlaybackActive(true);
+                  }
+                }}
+                style={{
+                  border: "1px solid rgba(255,255,255,0.28)",
+                  borderRadius: 999,
+                  padding: "3px 8px",
+                  fontSize: 11,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                  background: reversing ? "#DC2626" : "transparent",
+                  color: "#FFFFFF",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                ⇄ Rev
+              </button>
+
               <button
                 type="button"
                 aria-label="Reset playback"
@@ -843,11 +1375,24 @@ export default function MapCanvasInner({
           maxNativeZoom={activeLayer.maxNativeZoom}
           maxZoom={MAP_MAX_ZOOM}
         />
-        <PlaybackCameraController
-          truckPoint={animatedTruckPoint}
-          followActive={playbackActive && followTruck}
-          zoomTarget={animatedTruckPoint ?? displayPath[0] ?? center}
+        <SmoothRouteTruckLayer
+          path={displayPath}
+          pathKey={`${waypointsKey}:${effectiveSelectedId}`}
+          visible={hasPlaybackTruck}
+          playing={playbackActive}
+          reversing={reversing}
+          speed={playbackSpeed}
+          followTruck={followTruck}
+          primaryColor={color.PRIMARY}
+          totalDistanceKm={displayDistanceKm}
+          totalDurationSeconds={selectedAltOption?.durationSeconds ?? activeRoute?.durationSeconds}
+          routeSource={activeRoute?.source}
+          fuelLitres={displayFuel?.litres}
+          fuelCostNpr={displayFuel?.costNpr}
+          resetNonce={resetNonce}
           zoomRequestNonce={zoomRequestNonce}
+          onTelemetryUpdate={setHudTelemetry}
+          onDirectionAutoStop={() => setPlaybackActive(false)}
         />
         <MapViewportController
           center={center}
@@ -860,12 +1405,13 @@ export default function MapCanvasInner({
           onMapClick={
             onMapClick
               ? (coord) => {
-                  if (playbackActive) stopPlayback();
+                  if (playbackStarted || playbackActive) stopPlayback();
                   onMapClick(coord);
                 }
               : undefined
           }
           onBoundsChange={onBoundsChange}
+          onZoomChange={setCurrentZoom}
           persistKey={persistKey}
         />
 
@@ -965,41 +1511,6 @@ export default function MapCanvasInner({
           />
         ))}
 
-        {animatedTruckPoint && (
-          <Marker
-            key="route-3d-truck"
-            position={[animatedTruckPoint.lat, animatedTruckPoint.lng]}
-            icon={create3DTruckIcon({
-              bearingDeg: animatedTruckPoint.bearingDeg,
-              primaryColor: color.PRIMARY,
-              status: "EN_ROUTE",
-              label: displayDistanceKm ? `${displayDistanceKm} km` : "Freight",
-              size: 84,
-            })}
-            zIndexOffset={600}
-          >
-            <Popup>
-              <div style={{ minWidth: 155 }}>
-                <div style={{ fontWeight: 700, color: color.TEXT_COLOR }}>
-                  3D Freight Route Preview
-                </div>
-                {activeRoute ? (
-                  <>
-                    <div>
-                      Mode: {activeRoute.source === "osrm" ? "OSRM Driving Road" : "Est. Highway"}
-                    </div>
-                    <div>Distance: {displayDistanceKm} km</div>
-                    <div>ETA: ~{displayDurationText}</div>
-                    {displayFuel && <div>Est. Fuel: {displayFuel.litres}L (NPR {displayFuel.costNpr.toLocaleString()})</div>}
-                  </>
-                ) : (
-                  <div>Directional corridor from Pickup to Delivery</div>
-                )}
-              </div>
-            </Popup>
-          </Marker>
-        )}
-
         {userLocation && (
           <Marker
             key="user-gps"
@@ -1071,7 +1582,8 @@ export default function MapCanvasInner({
                 primaryColor: pinColor,
                 status: v.status,
                 label: v.vehicleNumber,
-                size: 78,
+                size: computeZoomScaledTruckSize(currentZoom),
+                showLabel: currentZoom >= 12,
               })}
               zIndexOffset={500}
               eventHandlers={{

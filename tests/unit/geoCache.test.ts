@@ -9,11 +9,20 @@ import {
   searchOsmPlaces,
 } from "@/core/cache/geoCache";
 import {
+  ONLINE_3D_ASSETS,
+  ONLINE_TRUCK_3D_ASSET_URL,
+  TRUCK_3D_MODEL_FALLBACK,
+  TRUCK_3D_MODEL_SRC,
   build3DTruckMarkerHtml,
   computeBearingDegrees,
+  computeZoomScaledTruckSize,
+  formatClockDuration,
   formatDurationText,
   interpolatePointAlongPath,
+  interpolateRouteTelemetry,
+  lerpAngleDegrees,
   sampleDirectionalArrows,
+  shortestAngleDelta,
 } from "@/features/shared/utils/map3dTruck";
 
 describe("geoCache & reverseGeocodeBatch", () => {
@@ -277,8 +286,13 @@ describe("geoCache & reverseGeocodeBatch", () => {
       status: "EN_ROUTE",
       label: "BA-2-KHA <123>",
     });
+    expect(ONLINE_3D_ASSETS.truck).toBe(TRUCK_3D_MODEL_SRC);
+    expect(ONLINE_TRUCK_3D_ASSET_URL).toBe("https://img.icons8.com/3d-fluency/188/truck.png");
+    expect(TRUCK_3D_MODEL_SRC).toBe(ONLINE_TRUCK_3D_ASSET_URL);
     expect(svg).toContain("<svg");
     expect(svg).toContain("rotate(45)");
+    expect(svg).toContain(ONLINE_TRUCK_3D_ASSET_URL);
+    expect(svg).toContain(TRUCK_3D_MODEL_FALLBACK);
     expect(svg).toContain("/images/truck-3d-model.png");
     expect(svg).toContain("scaleX(1)");
     expect(svg).toContain("BA-2-KHA &lt;123&gt;");
@@ -290,5 +304,93 @@ describe("geoCache & reverseGeocodeBatch", () => {
     });
     expect(westTruck).toContain("rotate(270)");
     expect(westTruck).toContain("scaleX(-1)");
+
+    const leftTurnTruck = build3DTruckMarkerHtml({
+      bearingDeg: 90,
+      turnState: "left",
+      size: 28,
+    });
+    expect(leftTurnTruck).toContain('data-turn="left"');
+    expect(leftTurnTruck).toContain('data-zoom-size="28"');
+    expect(leftTurnTruck).toContain('data-role="blinker-left" class="lodbod-turn-blink"');
+
+    const reversingTruck = build3DTruckMarkerHtml({
+      bearingDeg: 90,
+      reversing: true,
+      size: 64,
+    });
+    expect(reversingTruck).toContain('data-reversing="true"');
+    expect(reversingTruck).toContain('data-role="reverse-lights" style="opacity:1;"');
+    expect(reversingTruck).toContain('data-role="rev-badge"');
+    expect(reversingTruck).toContain(">REV</div>");
+  });
+
+  it("scales truck size with zoom, wraps shortest angles, formats clock durations, and computes turn/reverse telemetry", () => {
+    // Compact at low/regional zooms, auto-scales smoothly larger at street zooms
+    expect(computeZoomScaledTruckSize(7)).toBe(22);
+    expect(computeZoomScaledTruckSize(8)).toBeLessThanOrEqual(30);
+    expect(computeZoomScaledTruckSize(10)).toBeLessThanOrEqual(30);
+    expect(computeZoomScaledTruckSize(18)).toBeGreaterThanOrEqual(75);
+    expect(computeZoomScaledTruckSize(22)).toBeGreaterThan(computeZoomScaledTruckSize(18));
+    expect(computeZoomScaledTruckSize(12)).toBeGreaterThan(computeZoomScaledTruckSize(10));
+    expect(computeZoomScaledTruckSize(16)).toBeGreaterThan(computeZoomScaledTruckSize(12));
+
+    // Shortest angle wrap-around across 355 <-> 5
+    expect(shortestAngleDelta(355, 5)).toBeCloseTo(10, 5);
+    expect(shortestAngleDelta(5, 355)).toBeCloseTo(-10, 5);
+    expect(lerpAngleDegrees(355, 5, 0.5)).toBeCloseTo(0, 5);
+    expect(lerpAngleDegrees(5, 355, 0.5)).toBeCloseTo(0, 5);
+
+    // Clock duration formatting
+    expect(formatClockDuration(0)).toBe("00:00");
+    expect(formatClockDuration(125)).toBe("02:05");
+    expect(formatClockDuration(3725)).toBe("01:02:05");
+
+    // 90-degree right turn (North -> East) and left turn (North -> West)
+    const rightTurnPath = [
+      { lat: 27.0, lng: 85.0 },
+      { lat: 27.002, lng: 85.0 },
+      { lat: 27.002, lng: 85.002 },
+    ];
+    const leftTurnPath = [
+      { lat: 27.0, lng: 85.0 },
+      { lat: 27.002, lng: 85.0 },
+      { lat: 27.002, lng: 84.998 },
+    ];
+
+    const straightSample = interpolateRouteTelemetry(rightTurnPath, 0.1, {
+      totalDistanceKm: 100,
+      totalDurationSeconds: 7200,
+    });
+    expect(straightSample.turnState).toBe("straight");
+    expect(straightSample.maneuver).toBe("cruising");
+    expect(straightSample.elapsedSeconds).toBe(720);
+    expect(straightSample.remainingSeconds).toBe(6480);
+    expect(straightSample.coveredKm).toBe(10);
+
+    const rightCornerSample = interpolateRouteTelemetry(rightTurnPath, 0.5, {
+      totalDistanceKm: 100,
+      totalDurationSeconds: 7200,
+    });
+    expect(rightCornerSample.turnState).toBe("right");
+    expect(rightCornerSample.maneuver).toBe("turning_right");
+    expect(rightCornerSample.speedKmh).toBeLessThan(straightSample.speedKmh);
+
+    const leftCornerSample = interpolateRouteTelemetry(leftTurnPath, 0.5, {
+      totalDistanceKm: 100,
+      totalDurationSeconds: 7200,
+    });
+    expect(leftCornerSample.turnState).toBe("left");
+    expect(leftCornerSample.maneuver).toBe("turning_left");
+
+    const reverseSample = interpolateRouteTelemetry(rightTurnPath, 0.5, {
+      totalDistanceKm: 100,
+      totalDurationSeconds: 7200,
+      reversing: true,
+    });
+    expect(reverseSample.maneuver).toBe("reversing");
+    expect(reverseSample.reversing).toBe(true);
+    expect(reverseSample.speedKmh).toBeLessThanOrEqual(12);
+    expect(reverseSample.coveredKm).toBe(50);
   });
 });
