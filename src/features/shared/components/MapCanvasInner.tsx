@@ -27,7 +27,7 @@ import type {
   TruckRouteAdvisory,
 } from "@/core/geo/types";
 import { color } from "@/core/theme/tokens";
-import { bffFetch } from "@/features/shared/utils/bffClient";
+import { fetchCachedRoadRoute } from "@/features/shared/utils/clientGeoRoute";
 import {
   build3DTruckMarkerHtml,
   buildCumulativeDistances,
@@ -41,6 +41,7 @@ import {
   interpolateRouteTelemetry,
   lerpAngleDegrees,
   sampleDirectionalArrows,
+  TRUCK_ASPECT_RATIO,
   type RouteTelemetrySample,
   type TruckManeuverState,
   type TruckTurnState,
@@ -119,6 +120,7 @@ export interface MapCanvasInnerProps {
   requestAlternatives?: boolean;
   requestSteps?: boolean;
   selectedRouteId?: string;
+  vehicleWeightTons?: number;
   showDirectionArrows?: boolean;
   showRouteTruck?: boolean;
   allowRoutePlayback?: boolean;
@@ -164,7 +166,7 @@ function create3DTruckIcon(opts: {
   showLabel?: boolean;
 }) {
   const size = Math.max(22, Math.round(opts.size ?? 44));
-  const height = Math.round(size * 0.72) + 12;
+  const height = Math.round(size * TRUCK_ASPECT_RATIO) + 12;
   return L.divIcon({
     className: "lodbod-3d-truck",
     iconSize: [size, height],
@@ -330,7 +332,7 @@ function applyTruckDomSize(marker: L.Marker, zoom: number, showLabel: boolean) {
   const wrapper = marker.getElement();
   if (!wrapper) return;
   const w = computeZoomScaledTruckSize(zoom);
-  const h = Math.round(w * 0.72);
+  const h = Math.round(w * TRUCK_ASPECT_RATIO);
   const containerH = h + 12;
 
   wrapper.style.width = `${w}px`;
@@ -366,8 +368,8 @@ function applyTruckDomTelemetry(
   marker: L.Marker,
   sample: RouteTelemetrySample,
   smoothedBearing: number,
+  smoothedTurnDelta: number,
   playing: boolean,
-  bobPx: number,
   primaryColor: string
 ) {
   const wrapper = marker.getElement();
@@ -383,7 +385,7 @@ function applyTruckDomTelemetry(
   if (compass) {
     compass.setAttribute(
       "transform",
-      `translate(40,40) rotate(${Math.round(smoothedBearing)})`
+      `translate(40,40) rotate(${smoothedBearing.toFixed(2)})`
     );
     const ring = compass.querySelector("ellipse");
     if (ring) {
@@ -400,8 +402,7 @@ function applyTruckDomTelemetry(
   if (img) {
     img.style.transform = computeTruckVisualTransform(
       smoothedBearing,
-      sample.turnDeltaDeg,
-      bobPx
+      smoothedTurnDelta
     ).transform;
   }
 
@@ -497,10 +498,12 @@ function SmoothRouteTruckLayer({
   const markerRef = useRef<L.Marker | null>(null);
   const progressRef = useRef(0.01);
   const displayBearingRef = useRef<number | null>(null);
+  const displayTurnDeltaRef = useRef(0);
   const lastFrameTsRef = useRef(0);
   const lastHudEmitTsRef = useRef(0);
   const lastZoomNonceRef = useRef(0);
   const isZoomingRef = useRef(false);
+  const isPanningRef = useRef(false);
   const rafIdRef = useRef<number | null>(null);
 
   const onTelemetryRef = useRef(onTelemetryUpdate);
@@ -543,10 +546,11 @@ function SmoothRouteTruckLayer({
   useEffect(() => {
     progressRef.current = 0.01;
     displayBearingRef.current = null;
+    displayTurnDeltaRef.current = 0;
     lastHudEmitTsRef.current = 0;
   }, [resetNonce, pathKey]);
 
-  // Track active zoom animation so camera follow never interrupts Leaflet zoom transitions
+  // Track active zoom and pan transitions so deadband camera follow never fights Leaflet
   useEffect(() => {
     const onZoomStart = () => {
       isZoomingRef.current = true;
@@ -555,12 +559,18 @@ function SmoothRouteTruckLayer({
       isZoomingRef.current = false;
       lastHudEmitTsRef.current = 0;
     };
+    const onMoveEnd = () => {
+      isPanningRef.current = false;
+    };
     map.on("zoomstart", onZoomStart);
     map.on("zoomend", onZoomEnd);
+    map.on("moveend", onMoveEnd);
     return () => {
       map.off("zoomstart", onZoomStart);
       map.off("zoomend", onZoomEnd);
+      map.off("moveend", onMoveEnd);
       isZoomingRef.current = false;
+      isPanningRef.current = false;
     };
   }, [map]);
 
@@ -574,7 +584,9 @@ function SmoothRouteTruckLayer({
           ? L.latLng(path[0].lat, path[0].lng)
           : null;
       if (target) {
-        map.setView(target, 19, { animate: true });
+        isPanningRef.current = false;
+        map.setView(target, 19, { animate: false });
+        lastHudEmitTsRef.current = 0;
       }
     }
   }, [map, zoomRequestNonce, path]);
@@ -698,7 +710,16 @@ function SmoothRouteTruckLayer({
       });
 
       if (s.playing) {
-        const baseRate = 1 / 48; // 48s full route cycle at 1x speed
+        const totalMeters = cumulative[cumulative.length - 1] ?? 0;
+        const currentZoomLevel = map.getZoom();
+        const metersPerPixel =
+          (156543.03392 * Math.cos((preSample.lat * Math.PI) / 180)) /
+          Math.pow(2, currentZoomLevel);
+        // Cap visual screen speed at ~140 px/s (at 1x) so high-zoom (17x-22x) playback glides
+        // smoothly inside loaded OSM tiles without teleporting off-screen.
+        const maxProgressRate =
+          totalMeters > 0 && metersPerPixel > 0 ? (metersPerPixel * 140) / totalMeters : 1 / 48;
+        const baseRate = Math.min(1 / 48, maxProgressRate);
         const curveFactor = Math.abs(preSample.turnDeltaDeg) > 14 ? 0.72 : 1;
         const revFactor = s.reversing ? 0.5 : 1;
         const dir = s.reversing ? -1 : 1;
@@ -728,13 +749,36 @@ function SmoothRouteTruckLayer({
       const nextBearing = lerpAngleDegrees(currentBearing, sample.bearingDeg, smoothAlpha);
       displayBearingRef.current = nextBearing;
 
-      const bobPx = s.playing ? Math.sin(now * 0.018) * 0.9 : 0;
+      const turnAlpha = 1 - Math.exp(-5 * dt);
+      displayTurnDeltaRef.current += (sample.turnDeltaDeg - displayTurnDeltaRef.current) * turnAlpha;
 
       marker.setLatLng([sample.lat, sample.lng]);
-      applyTruckDomTelemetry(marker, sample, nextBearing, s.playing, bobPx, s.primaryColor);
+      applyTruckDomTelemetry(
+        marker,
+        sample,
+        nextBearing,
+        displayTurnDeltaRef.current,
+        s.playing,
+        s.primaryColor
+      );
 
-      if (s.followTruck && s.playing && !isZoomingRef.current) {
-        map.panTo([sample.lat, sample.lng], { animate: false, noMoveStart: true });
+      // Smooth deadband camera follow: tiles stay completely still while truck glides inside the
+      // central viewport box, gently recenter near edges, and snap cleanly if ever outside view.
+      if (s.followTruck && s.playing && !isZoomingRef.current && !isPanningRef.current) {
+        const pt = map.latLngToContainerPoint([sample.lat, sample.lng]);
+        const sz = map.getSize();
+        const offX = Math.abs(pt.x - sz.x / 2);
+        const offY = Math.abs(pt.y - sz.y / 2);
+        if (offX > sz.x * 0.45 || offY > sz.y * 0.45) {
+          map.panTo([sample.lat, sample.lng], { animate: false });
+        } else if (offX > sz.x * 0.24 || offY > sz.y * 0.24) {
+          isPanningRef.current = true;
+          map.panTo([sample.lat, sample.lng], {
+            animate: true,
+            duration: 0.35,
+            easeLinearity: 0.25,
+          });
+        }
       }
 
       if (lastHudEmitTsRef.current === 0 || now - lastHudEmitTsRef.current >= 200) {
@@ -812,6 +856,7 @@ export default function MapCanvasInner({
   requestAlternatives = false,
   requestSteps = false,
   selectedRouteId,
+  vehicleWeightTons = 10,
   showDirectionArrows = true,
   showRouteTruck,
   allowRoutePlayback = true,
@@ -859,7 +904,8 @@ export default function MapCanvasInner({
     stableRoutePoints.length >= 2 &&
     vehicles.length === 0;
 
-  const routeKey = `${waypointsKey}|alt=${requestAlternatives}|steps=${requestSteps}`;
+  const roundedWeight = Math.round(Number.isFinite(vehicleWeightTons) ? vehicleWeightTons : 10);
+  const routeKey = `${waypointsKey}|alt=${requestAlternatives}|steps=${requestSteps}|w=${roundedWeight}`;
 
   const onRouteResolvedRef = useRef(onRouteResolved);
   useEffect(() => {
@@ -875,18 +921,15 @@ export default function MapCanvasInner({
     if (!shouldAutoRoute || !routeKey || stableRoutePoints.length < 2) return;
     const controller = new AbortController();
 
-    bffFetch<RoadRouteResult>("geo/route", {
-      method: "POST",
-      body: {
-        waypoints: stableRoutePoints,
-        alternatives: requestAlternatives,
-        steps: requestSteps,
-      },
+    fetchCachedRoadRoute({
+      waypoints: stableRoutePoints,
+      alternatives: requestAlternatives,
+      steps: requestSteps,
+      vehicleProfile: { weightTons: roundedWeight },
       signal: controller.signal,
     })
-      .then((res) => {
+      .then((route) => {
         if (controller.signal.aborted) return;
-        const route = res.success && res.data && res.data.geometry?.length >= 2 ? res.data : null;
         setResolvedState({ key: routeKey, route });
         setLocalSelectedAltId("route-0");
         if (route) {
@@ -912,7 +955,7 @@ export default function MapCanvasInner({
     return () => {
       controller.abort();
     };
-  }, [shouldAutoRoute, routeKey, stableRoutePoints, requestAlternatives, requestSteps]);
+  }, [shouldAutoRoute, routeKey, stableRoutePoints, requestAlternatives, requestSteps, roundedWeight]);
 
   const activeRoute = shouldAutoRoute && resolvedState?.key === routeKey ? resolvedState.route : null;
   const routeLoading = shouldAutoRoute && resolvedState?.key !== routeKey;

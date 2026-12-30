@@ -9,8 +9,11 @@ import {
   searchOsmPlaces,
 } from "@/core/cache/geoCache";
 import {
+  clearClientGeoRouteCache,
+  fetchCachedRoadRoute,
+} from "@/features/shared/utils/clientGeoRoute";
+import {
   ONLINE_3D_ASSETS,
-  ONLINE_TRUCK_3D_ASSET_URL,
   TRUCK_3D_MODEL_FALLBACK,
   TRUCK_3D_MODEL_SRC,
   build3DTruckMarkerHtml,
@@ -287,11 +290,10 @@ describe("geoCache & reverseGeocodeBatch", () => {
       label: "BA-2-KHA <123>",
     });
     expect(ONLINE_3D_ASSETS.truck).toBe(TRUCK_3D_MODEL_SRC);
-    expect(ONLINE_TRUCK_3D_ASSET_URL).toBe("https://img.icons8.com/3d-fluency/188/truck.png");
-    expect(TRUCK_3D_MODEL_SRC).toBe(ONLINE_TRUCK_3D_ASSET_URL);
+    expect(TRUCK_3D_MODEL_FALLBACK).toBe("/images/truck-3d-model.png");
+    expect(TRUCK_3D_MODEL_SRC).toBe("/images/truck-3d-model.png");
     expect(svg).toContain("<svg");
     expect(svg).toContain("rotate(45)");
-    expect(svg).toContain(ONLINE_TRUCK_3D_ASSET_URL);
     expect(svg).toContain(TRUCK_3D_MODEL_FALLBACK);
     expect(svg).toContain("/images/truck-3d-model.png");
     expect(svg).toContain("scaleX(1)");
@@ -392,5 +394,97 @@ describe("geoCache & reverseGeocodeBatch", () => {
     expect(reverseSample.reversing).toBe(true);
     expect(reverseSample.speedKmh).toBeLessThanOrEqual(12);
     expect(reverseSample.coveredKm).toBe(50);
+  });
+
+  it("caches sequential calls and deduplicates concurrent in-flight POST /api/bff/geo/route requests", async () => {
+    clearClientGeoRouteCache();
+    let resolvePending!: (value: Response) => void;
+    const fetchMock = vi.fn().mockImplementation(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolvePending = resolve;
+        })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const wpA = [
+      { lat: 27.0104, lng: 84.8777 },
+      { lat: 27.6939, lng: 85.2818 },
+    ];
+    const wpB = [
+      { lat: 27.0104, lng: 84.8777 },
+      { lat: 28.2096, lng: 83.9856 },
+    ];
+
+    const routePayload = {
+      success: true,
+      data: {
+        source: "osrm",
+        distanceKm: 135.2,
+        distanceMeters: 135200,
+        durationSeconds: 7800,
+        durationText: "2h 10m",
+        geometry: wpA,
+        alternatives: [],
+        instructions: [],
+        fuelEstimate: { litres: 26, costNpr: 4212, co2Kg: 70 },
+        truckAdvisory: { verifiedForHeavyTrucks: false, warnings: [] },
+      },
+    };
+
+    // Two concurrent identical calls -> only 1 fetch POST
+    const p1 = fetchCachedRoadRoute({
+      waypoints: wpA,
+      alternatives: true,
+      steps: true,
+      vehicleProfile: { weightTons: 10 },
+    });
+    const p2 = fetchCachedRoadRoute({
+      waypoints: wpA,
+      alternatives: true,
+      steps: true,
+      vehicleProfile: { weightTons: 10 },
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    resolvePending(
+      new Response(JSON.stringify(routePayload), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })
+    );
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1?.distanceKm).toBe(135.2);
+    expect(r2?.distanceKm).toBe(135.2);
+
+    // Subsequent sequential call hits cache -> still 1 fetch POST
+    const r3 = await fetchCachedRoadRoute({
+      waypoints: wpA,
+      alternatives: true,
+      steps: true,
+      vehicleProfile: { weightTons: 10 },
+    });
+    expect(r3?.distanceKm).toBe(135.2);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Different destination triggers a fresh POST
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          success: true,
+          data: { ...routePayload.data, distanceKm: 205.5, geometry: wpB },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )
+    );
+    const r4 = await fetchCachedRoadRoute({
+      waypoints: wpB,
+      alternatives: true,
+      steps: true,
+      vehicleProfile: { weightTons: 10 },
+    });
+    expect(r4?.distanceKm).toBe(205.5);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    clearClientGeoRouteCache();
   });
 });

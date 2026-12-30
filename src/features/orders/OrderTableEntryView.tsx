@@ -17,7 +17,6 @@ import {
   InputNumber,
   Modal,
   Row,
-  Segmented,
   Select,
   Space,
   Table,
@@ -144,7 +143,6 @@ export function OrderTableEntryView() {
   const [mapTarget, setMapTarget] = useState<"pickup" | "delivery" | null>(null);
   const [mapCoord, setMapCoord] = useState<GeoCoordinate>({ lat: 27.0104, lng: 84.8777 });
   const [mapSearchQuery, setMapSearchQuery] = useState("");
-  const [searchLang, setSearchLang] = useState<"en" | "ne">("en");
   const [osmMapHits, setOsmMapHits] = useState<OsmSearchPlace[]>([]);
   const [recentPlaces, setRecentPlaces] = useState<RecentSearchItem[]>(() => loadRecentSearches());
   const [savedPlaces] = useState<SavedPlaceItem[]>(() => loadSavedPlaces());
@@ -157,7 +155,7 @@ export function OrderTableEntryView() {
     if (!mapTarget || q.length < 2) return;
     const controller = new AbortController();
     bffFetch<OsmSearchPlace[]>("geo/search", {
-      query: { q, limit: 6, lang: searchLang },
+      query: { q, limit: 6, lang: "en" },
       signal: controller.signal,
     })
       .then((res) => {
@@ -167,7 +165,7 @@ export function OrderTableEntryView() {
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [debouncedMapSearchQuery, mapTarget, searchLang]);
+  }, [debouncedMapSearchQuery, mapTarget]);
 
   useEffect(() => {
     let active = true;
@@ -809,7 +807,7 @@ export function OrderTableEntryView() {
       >
         <Space direction="vertical" size={8} style={{ width: "100%", marginBottom: 10 }}>
           <Row gutter={8} align="middle">
-            <Col xs={24} sm={19}>
+            <Col xs={24} sm={24}>
               <AutoComplete
                 style={{ width: "100%" }}
                 value={mapSearchQuery}
@@ -836,24 +834,8 @@ export function OrderTableEntryView() {
                   value: h.label,
                   label: `${h.label} (${h.lat.toFixed(4)}, ${h.lng.toFixed(4)})`,
                 }))}
-                placeholder={
-                  searchLang === "ne"
-                    ? "सडक, चोक, राजमार्ग वा सहर खोज्नुहोस्..."
-                    : "Search OpenStreetMap street, chowk, highway, or city..."
-                }
+                placeholder="Search OpenStreetMap street, chowk, highway, or city..."
                 allowClear
-              />
-            </Col>
-            <Col xs={24} sm={5}>
-              <Segmented
-                block
-                size="small"
-                value={searchLang}
-                onChange={(v) => setSearchLang(v as "en" | "ne")}
-                options={[
-                  { label: "EN", value: "en" },
-                  { label: "नेपाली", value: "ne" },
-                ]}
               />
             </Col>
           </Row>

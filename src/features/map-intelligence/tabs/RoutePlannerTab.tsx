@@ -28,6 +28,7 @@ import { color } from "@/core/theme/tokens";
 import { appMessage as message } from "@/core/theme/feedback";
 import MapCanvas from "@/features/shared/components/MapCanvas";
 import { bffFetch } from "@/features/shared/utils/bffClient";
+import { fetchCachedRoadRoute } from "@/features/shared/utils/clientGeoRoute";
 import { useDebouncedValue } from "@/features/shared/hooks/useDebouncedValue";
 
 interface WaypointItem {
@@ -78,18 +79,11 @@ export function RoutePlannerTab() {
     const coords = waypoints.map((w) => w.coord);
 
     Promise.all([
-      bffFetch<RoadRouteResult>("geo/route", {
-        method: "POST",
-        body: {
-          waypoints: coords,
-          alternatives: true,
-          steps: true,
-          vehicleProfile: {
-            weightTons,
-            fuelKmPerLitre,
-            dieselPriceNpr: dieselPrice,
-          },
-        },
+      fetchCachedRoadRoute({
+        waypoints: coords,
+        alternatives: true,
+        steps: true,
+        vehicleProfile: { weightTons },
         signal: controller.signal,
       }),
       bffFetch<RoadIntelResult>("geo/road-intel", {
@@ -98,10 +92,10 @@ export function RoutePlannerTab() {
         signal: controller.signal,
       }),
     ])
-      .then(([rRes, iRes]) => {
+      .then(([routeData, iRes]) => {
         if (controller.signal.aborted) return;
-        if (rRes.success && rRes.data) {
-          setRouteResult(rRes.data);
+        if (routeData) {
+          setRouteResult(routeData);
           setSelectedRouteId("route-0");
         }
         if (iRes.success && iRes.data) {

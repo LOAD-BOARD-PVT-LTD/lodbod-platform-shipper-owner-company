@@ -26,7 +26,6 @@ import {
   InputNumber,
   Modal,
   Row,
-  Segmented,
   Select,
   Space,
   Spin,
@@ -52,7 +51,7 @@ import { useAppStore } from "@/core/store/useAppStore";
 import { color } from "@/core/theme/tokens";
 import { appMessage as message } from "@/core/theme/feedback";
 import { normalizeVehicleType } from "@/features/fleet/api/fleetNormalizers";
-import type { OsmSearchPlace, RoadRouteResult } from "@/core/cache/geoCache";
+import type { OsmSearchPlace } from "@/core/cache/geoCache";
 import MapCanvas, {
   haversineMeters,
   type ResolvedRouteInfo,
@@ -60,6 +59,7 @@ import MapCanvas, {
 import NepaliDateInput from "@/features/shared/components/NepaliDateInput";
 import PageHeader from "@/features/shared/components/PageHeader";
 import { bffFetch, bffProxy } from "@/features/shared/utils/bffClient";
+import { fetchCachedRoadRoute } from "@/features/shared/utils/clientGeoRoute";
 import { useDebouncedValue } from "@/features/shared/hooks/useDebouncedValue";
 import {
   loadRecentSearches,
@@ -236,7 +236,6 @@ export function OrderCreateWizard({
   const [locatingGps, setLocatingGps] = useState(false);
   const [roadRouteInfo, setRoadRouteInfo] = useState<ResolvedRouteInfo | null>(null);
   const [mapSearchQuery, setMapSearchQuery] = useState("");
-  const [searchLang, setSearchLang] = useState<"en" | "ne">("en");
   const [osmMapHits, setOsmMapHits] = useState<OsmSearchPlace[]>([]);
   const [osmPickupHits, setOsmPickupHits] = useState<OsmSearchPlace[]>([]);
   const [osmDeliveryHits, setOsmDeliveryHits] = useState<OsmSearchPlace[]>([]);
@@ -567,31 +566,38 @@ export function OrderCreateWizard({
     return straightLineKm;
   }, [roadRouteInfo, straightLineKm]);
 
-  // Fetch accurate OSRM driving route whenever pickup/delivery coordinates change
+  // Fetch accurate OSRM driving route via shared cache whenever rounded coordinates or weight change
+  const routeCoordKey = `${pickupCoord.lat.toFixed(5)},${pickupCoord.lng.toFixed(5)}|${deliveryCoord.lat.toFixed(5)},${deliveryCoord.lng.toFixed(5)}|${Math.round(totalWeight || 10)}`;
+
   useEffect(() => {
     const controller = new AbortController();
-    bffFetch<RoadRouteResult>("geo/route", {
-      method: "POST",
-      body: {
-        waypoints: [pickupCoord, deliveryCoord],
-        alternatives: true,
-        steps: true,
-        vehicleProfile: { weightTons: totalWeight || 10 },
-      },
+    const [pickupPair, deliveryPair, weightStr] = routeCoordKey.split("|");
+    const [pLat, pLng] = pickupPair.split(",").map(Number);
+    const [dLat, dLng] = deliveryPair.split(",").map(Number);
+    const weightTons = Number(weightStr) || 10;
+
+    fetchCachedRoadRoute({
+      waypoints: [
+        { lat: pLat, lng: pLng },
+        { lat: dLat, lng: dLng },
+      ],
+      alternatives: true,
+      steps: true,
+      vehicleProfile: { weightTons },
       signal: controller.signal,
     })
-      .then((res) => {
-        if (controller.signal.aborted || !res.success || !res.data) return;
+      .then((route) => {
+        if (controller.signal.aborted || !route) return;
         setRoadRouteInfo({
-          distanceKm: res.data.distanceKm,
-          distanceMeters: res.data.distanceMeters,
-          durationSeconds: res.data.durationSeconds,
-          durationText: res.data.durationText,
-          source: res.data.source,
-          alternatives: res.data.alternatives,
-          instructions: res.data.instructions,
-          fuelEstimate: res.data.fuelEstimate,
-          truckAdvisory: res.data.truckAdvisory,
+          distanceKm: route.distanceKm,
+          distanceMeters: route.distanceMeters,
+          durationSeconds: route.durationSeconds,
+          durationText: route.durationText,
+          source: route.source,
+          alternatives: route.alternatives,
+          instructions: route.instructions,
+          fuelEstimate: route.fuelEstimate,
+          truckAdvisory: route.truckAdvisory,
         });
         setSelectedRouteId("route-0");
       })
@@ -599,7 +605,7 @@ export function OrderCreateWizard({
         // Fallback smoothly to straight-line estimate
       });
     return () => controller.abort();
-  }, [pickupCoord, deliveryCoord, totalWeight]);
+  }, [routeCoordKey]);
 
   // Live OpenStreetMap place search for Pickup AutoComplete
   useEffect(() => {
@@ -607,7 +613,7 @@ export function OrderCreateWizard({
     if (q.length < 3) return;
     const controller = new AbortController();
     bffFetch<OsmSearchPlace[]>("geo/search", {
-      query: { q, limit: 6, lang: searchLang },
+      query: { q, limit: 6, lang: "en" },
       signal: controller.signal,
     })
       .then((res) => {
@@ -617,7 +623,7 @@ export function OrderCreateWizard({
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [debouncedPickupQuery, searchLang]);
+  }, [debouncedPickupQuery]);
 
   // Live OpenStreetMap place search for Delivery AutoComplete
   useEffect(() => {
@@ -625,7 +631,7 @@ export function OrderCreateWizard({
     if (q.length < 3) return;
     const controller = new AbortController();
     bffFetch<OsmSearchPlace[]>("geo/search", {
-      query: { q, limit: 6, lang: searchLang },
+      query: { q, limit: 6, lang: "en" },
       signal: controller.signal,
     })
       .then((res) => {
@@ -635,7 +641,7 @@ export function OrderCreateWizard({
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [debouncedDeliveryQuery, searchLang]);
+  }, [debouncedDeliveryQuery]);
 
   // Live OpenStreetMap place search inside Map Pin Modal
   useEffect(() => {
@@ -643,7 +649,7 @@ export function OrderCreateWizard({
     if (!mapModalTarget || q.length < 2) return;
     const controller = new AbortController();
     bffFetch<OsmSearchPlace[]>("geo/search", {
-      query: { q, limit: 6, lang: searchLang },
+      query: { q, limit: 6, lang: "en" },
       signal: controller.signal,
     })
       .then((res) => {
@@ -653,7 +659,7 @@ export function OrderCreateWizard({
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [debouncedMapSearchQuery, mapModalTarget, searchLang]);
+  }, [debouncedMapSearchQuery, mapModalTarget]);
 
   const pickupOptions = useMemo(() => {
     const seen = new Set<string>();
@@ -1946,7 +1952,7 @@ export function OrderCreateWizard({
       >
         <Space direction="vertical" size={8} style={{ width: "100%", marginBottom: 10 }}>
           <Row gutter={[8, 8]} align="middle">
-            <Col xs={24} sm={13}>
+            <Col xs={24} sm={17}>
               <AutoComplete
                 style={{ width: "100%" }}
                 value={mapSearchQuery}
@@ -1971,27 +1977,11 @@ export function OrderCreateWizard({
                   value: h.label,
                   label: `${h.label} (${h.lat.toFixed(4)}, ${h.lng.toFixed(4)})`,
                 }))}
-                placeholder={
-                  searchLang === "ne"
-                    ? "सडक, चोक, राजमार्ग वा सहर खोज्नुहोस्..."
-                    : "Search OpenStreetMap street, chowk, highway, or city..."
-                }
+                placeholder="Search OpenStreetMap street, chowk, highway, or city..."
                 allowClear
               />
             </Col>
-            <Col xs={10} sm={4}>
-              <Segmented
-                block
-                size="small"
-                value={searchLang}
-                onChange={(v) => setSearchLang(v as "en" | "ne")}
-                options={[
-                  { label: "EN", value: "en" },
-                  { label: "नेपाली", value: "ne" },
-                ]}
-              />
-            </Col>
-            <Col xs={14} sm={7}>
+            <Col xs={24} sm={7}>
               <Button
                 block
                 icon={<AimOutlined />}
@@ -2177,6 +2167,7 @@ export function OrderCreateWizard({
           fitBounds={false}
           requestAlternatives
           requestSteps
+          vehicleWeightTons={totalWeight || 10}
           selectedRouteId={selectedRouteId}
           onSelectRouteOption={(opt) => setSelectedRouteId(opt.id)}
           markers={[

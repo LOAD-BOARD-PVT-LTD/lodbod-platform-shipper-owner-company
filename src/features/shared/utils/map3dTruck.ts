@@ -2,11 +2,10 @@ import type { GeoCoordinate } from "@/core/contracts/domain";
 import type { LogisticsPoiCategory } from "@/core/geo/types";
 import { haversineMeters } from "./geoMath";
 
-export const ONLINE_TRUCK_3D_ASSET_URL =
-  "https://img.icons8.com/3d-fluency/188/truck.png";
 export const TRUCK_3D_MODEL_FALLBACK = "/images/truck-3d-model.png";
 export const TRUCK_3D_MODEL_SRC =
-  process.env.NEXT_PUBLIC_TRUCK_3D_ASSET_URL || ONLINE_TRUCK_3D_ASSET_URL;
+  process.env.NEXT_PUBLIC_TRUCK_3D_ASSET_URL || TRUCK_3D_MODEL_FALLBACK;
+export const TRUCK_ASPECT_RATIO = 0.55;
 
 export const ONLINE_3D_ASSETS = {
   truck: TRUCK_3D_MODEL_SRC,
@@ -325,24 +324,22 @@ export function interpolateRouteTelemetry(
 }
 
 /**
- * Mirrors East/West and adds natural slope pitch + subtle turn banking so N/S curves feel lively.
+ * Mirrors East/West and adds smooth damped slope pitch + subtle turn banking without bobbing/shaking.
  */
 export function computeTruckVisualTransform(
   bearingDeg: number,
-  turnDeltaDeg = 0,
-  bobPx = 0
+  turnDeltaDeg = 0
 ): { flipX: 1 | -1; pitchDeg: number; transform: string } {
   const normalized = ((Number.isFinite(bearingDeg) ? bearingDeg : 0) % 360 + 360) % 360;
   const flipX: 1 | -1 = normalized > 180 ? -1 : 1;
   const rad = (normalized * Math.PI) / 180;
-  const slopePitch = -Math.cos(rad) * 26;
-  const bank = Math.max(-8, Math.min(8, (Number.isFinite(turnDeltaDeg) ? turnDeltaDeg : 0) * 0.25));
-  const pitchDeg = Math.round((slopePitch + bank) * 10) / 10;
-  const y = Number.isFinite(bobPx) ? bobPx : 0;
+  const slopePitch = -Math.cos(rad) * 24;
+  const bank = Math.max(-7, Math.min(7, (Number.isFinite(turnDeltaDeg) ? turnDeltaDeg : 0) * 0.22));
+  const pitchDeg = Math.round((slopePitch + bank) * 100) / 100;
   return {
     flipX,
     pitchDeg,
-    transform: `translateY(${y.toFixed(1)}px) scaleX(${flipX}) rotate(${pitchDeg}deg)`,
+    transform: `scaleX(${flipX}) rotate(${pitchDeg}deg)`,
   };
 }
 
@@ -381,13 +378,13 @@ export function build3DTruckMarkerHtml({
   showLabel = true,
 }: Truck3DMarkerOptions): string {
   const normalized = ((Number.isFinite(bearingDeg) ? Math.round(bearingDeg) : 0) % 360 + 360) % 360;
-  const visual = computeTruckVisualTransform(normalized, turnDeltaDeg, 0);
+  const visual = computeTruckVisualTransform(normalized, turnDeltaDeg);
   const isMoving =
     status === "EN_ROUTE" || status === "JOURNEY_STARTED" || status === "ACTIVE" || !status;
   const accent = escapeHtml(primaryColor);
   const safeLabel = label ? escapeHtml(label) : "";
   const w = Math.max(22, Math.round(size));
-  const h = Math.round(w * 0.72);
+  const h = Math.round(w * TRUCK_ASPECT_RATIO);
   const containerH = h + 12;
   const leftBlinkClass = turnState === "left" ? "lodbod-turn-blink" : "";
   const rightBlinkClass = turnState === "right" ? "lodbod-turn-blink" : "";
