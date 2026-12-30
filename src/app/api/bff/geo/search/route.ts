@@ -22,9 +22,15 @@ export async function GET(req: NextRequest) {
 
   const rawLimit = Number(req.nextUrl.searchParams.get("limit") ?? 6);
   const limit = Number.isFinite(rawLimit) ? Math.min(10, Math.max(1, Math.floor(rawLimit))) : 6;
+  const rawLang = (req.nextUrl.searchParams.get("lang") ?? "en").toLowerCase();
+  const lang: "en" | "ne" = rawLang === "ne" ? "ne" : "en";
+  const rawAdmin = req.nextUrl.searchParams.get("adminLevel") ?? "all";
+  const adminLevel = ["province", "district", "municipality", "ward", "all"].includes(rawAdmin)
+    ? (rawAdmin as "province" | "district" | "municipality" | "ward" | "all")
+    : "all";
 
   try {
-    const results = await searchOsmPlaces(query, limit);
+    const results = await searchOsmPlaces(query, { limit, lang, adminLevel });
     return NextResponse.json(okEnvelope(results));
   } catch {
     return NextResponse.json(errEnvelope("GEO_SEARCH_ERROR", "Unable to search places right now."), {

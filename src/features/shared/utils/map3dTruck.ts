@@ -1,4 +1,5 @@
 import type { GeoCoordinate } from "@/core/contracts/domain";
+import type { LogisticsPoiCategory } from "@/core/geo/types";
 import { haversineMeters } from "./geoMath";
 
 export interface DirectionalArrowPoint {
@@ -226,5 +227,31 @@ export function buildLocationPinHtml(bgColor: string, label?: string): string {
         : `<circle cx="16" cy="15.5" r="3" fill="${safeColor}"/>`
     }
   </svg>
+</div>`;
+}
+
+const POI_STYLE_MAP: Record<LogisticsPoiCategory, { bg: string; glyph: string }> = {
+  fuel: { bg: "#EA580C", glyph: "F" },
+  parking: { bg: "#2563EB", glyph: "P" },
+  workshop: { bg: "#475569", glyph: "W" },
+  weighbridge: { bg: "#7C3AED", glyph: "WB" },
+  rest_area: { bg: "#0D9488", glyph: "R" },
+  restaurant: { bg: "#D97706", glyph: "D" },
+  lodging: { bg: "#0284C7", glyph: "H" },
+  warehouse: { bg: "#15803D", glyph: "WH" },
+  loading: { bg: "#B45309", glyph: "LD" },
+};
+
+export function buildPoiMarkerHtml(category: LogisticsPoiCategory, label?: string): string {
+  const style = POI_STYLE_MAP[category] ?? { bg: "#334155", glyph: "S" };
+  const text = escapeHtml(label || style.glyph);
+  const fontSize = text.length >= 2 ? 9 : 11;
+  return `<div style="width:26px;height:26px;border-radius:8px;background:${style.bg};border:2px solid #FFFFFF;box-shadow:0 2px 6px rgba(15,23,42,0.34);display:flex;align-items:center;justify-content:center;color:#FFFFFF;font-size:${fontSize}px;font-weight:800;font-family:system-ui,-apple-system,sans-serif;">${text}</div>`;
+}
+
+export function buildUserGpsMarkerHtml(): string {
+  return `<div style="position:relative;width:24px;height:24px;display:flex;align-items:center;justify-content:center;">
+  <div style="position:absolute;width:24px;height:24px;border-radius:50%;background:rgba(37,99,235,0.22);border:1.5px solid rgba(37,99,235,0.45);"></div>
+  <div style="position:relative;width:12px;height:12px;border-radius:50%;background:#2563EB;border:2.5px solid #FFFFFF;box-shadow:0 1px 4px rgba(15,23,42,0.35);"></div>
 </div>`;
 }

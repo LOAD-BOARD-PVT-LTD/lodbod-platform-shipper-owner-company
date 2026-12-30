@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import L from "leaflet";
 import {
   Circle,
+  CircleMarker,
   MapContainer,
   Marker,
   Polyline,
@@ -14,17 +15,53 @@ import {
 } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
 import type { GeoCoordinate, VehicleLocationPoint } from "@/core/contracts/domain";
-import type { RoadRouteResult } from "@/core/cache/geoCache";
+import type {
+  FuelEstimate,
+  HeatmapPoint,
+  LogisticsPoiItem,
+  MapBounds,
+  MapLayerId,
+  RoadRouteResult,
+  RouteInstruction,
+  RouteOption,
+  TruckRouteAdvisory,
+} from "@/core/geo/types";
 import { color } from "@/core/theme/tokens";
 import { bffFetch } from "@/features/shared/utils/bffClient";
 import {
   build3DTruckMarkerHtml,
   buildDirectionalArrowHtml,
   buildLocationPinHtml,
+  buildPoiMarkerHtml,
+  buildUserGpsMarkerHtml,
   interpolatePointAlongPath,
   sampleDirectionalArrows,
 } from "@/features/shared/utils/map3dTruck";
 export { haversineMeters } from "@/features/shared/utils/geoMath";
+
+export const MAP_LAYERS: Record<
+  MapLayerId,
+  { id: MapLayerId; label: string; url: string; attribution: string }
+> = {
+  osm: {
+    id: "osm",
+    label: "Map",
+    url: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+  },
+  satellite: {
+    id: "satellite",
+    label: "Satellite",
+    url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+    attribution: "Tiles &copy; Esri World Imagery",
+  },
+  terrain: {
+    id: "terrain",
+    label: "Terrain",
+    url: "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png",
+    attribution: "&copy; OpenTopoMap (CC-BY-SA)",
+  },
+};
 
 export interface MapMarkerItem {
   id: string | number;
@@ -43,6 +80,10 @@ export interface ResolvedRouteInfo {
   durationSeconds: number;
   durationText: string;
   source: "osrm" | "fallback";
+  alternatives?: RouteOption[];
+  instructions?: RouteInstruction[];
+  fuelEstimate?: FuelEstimate;
+  truckAdvisory?: TruckRouteAdvisory;
 }
 
 export interface MapCanvasInnerProps {
@@ -50,19 +91,31 @@ export interface MapCanvasInnerProps {
   zoom?: number;
   height?: number | string;
   tileUrl?: string;
+  defaultLayer?: MapLayerId;
+  showLayerSwitcher?: boolean;
   vehicles?: VehicleLocationPoint[];
   markers?: MapMarkerItem[];
+  pois?: LogisticsPoiItem[];
+  heatPoints?: HeatmapPoint[];
+  userLocation?: GeoCoordinate | null;
   routePoints?: GeoCoordinate[];
   checkpoints?: Array<{ id: number; name: string; lat: number; lng: number; radiusMeters: number }>;
   clusterGridDegrees?: number;
   autoRoute?: boolean;
+  requestAlternatives?: boolean;
+  requestSteps?: boolean;
+  selectedRouteId?: string;
   showDirectionArrows?: boolean;
   showRouteTruck?: boolean;
   fitBounds?: boolean;
+  persistKey?: string;
   onSelectVehicle?: (vehicle: VehicleLocationPoint) => void;
+  onSelectMarker?: (marker: MapMarkerItem) => void;
   onMapClick?: (coord: GeoCoordinate) => void;
   onMarkerDragEnd?: (id: string | number, coord: GeoCoordinate) => void;
   onRouteResolved?: (info: ResolvedRouteInfo) => void;
+  onSelectRouteOption?: (option: RouteOption) => void;
+  onBoundsChange?: (bounds: MapBounds) => void;
 }
 
 function createClusterIcon(bgColor: string, label: string) {
@@ -110,10 +163,57 @@ function createArrowIcon(bearingDeg: number, arrowColor: string) {
   });
 }
 
-function ClickHandler({ onMapClick }: { onMapClick?: (coord: GeoCoordinate) => void }) {
-  useMapEvents({
+function createPoiIcon(category: LogisticsPoiItem["category"]) {
+  return L.divIcon({
+    className: "lodbod-poi-pin",
+    iconSize: [26, 26],
+    iconAnchor: [13, 13],
+    popupAnchor: [0, -14],
+    html: buildPoiMarkerHtml(category),
+  });
+}
+
+function createUserGpsIcon() {
+  return L.divIcon({
+    className: "lodbod-user-gps",
+    iconSize: [24, 24],
+    iconAnchor: [12, 12],
+    html: buildUserGpsMarkerHtml(),
+  });
+}
+
+function MapEventBridge({
+  onMapClick,
+  onBoundsChange,
+  persistKey,
+}: {
+  onMapClick?: (coord: GeoCoordinate) => void;
+  onBoundsChange?: (bounds: MapBounds) => void;
+  persistKey?: string;
+}) {
+  const map = useMapEvents({
     click(e) {
       onMapClick?.({ lat: e.latlng.lat, lng: e.latlng.lng });
+    },
+    moveend() {
+      const b = map.getBounds();
+      onBoundsChange?.({
+        north: b.getNorth(),
+        south: b.getSouth(),
+        east: b.getEast(),
+        west: b.getWest(),
+      });
+      if (persistKey && typeof window !== "undefined") {
+        try {
+          const c = map.getCenter();
+          window.localStorage.setItem(
+            `lodbod:map:${persistKey}`,
+            JSON.stringify({ lat: c.lat, lng: c.lng, zoom: map.getZoom() })
+          );
+        } catch {
+          // Ignore storage quota / privacy mode errors
+        }
+      }
     },
   });
   return null;
@@ -135,6 +235,35 @@ function MapViewportController({
   const map = useMap();
   const lastCenterRef = useRef<string>(`${center.lat.toFixed(5)},${center.lng.toFixed(5)}:${zoom}`);
   const lastFitKeyRef = useRef<string>("");
+
+  // Critical fix for Leaflet inside AntD Modals / Tabs / Drawers / Fullscreen containers:
+  // Force staggered invalidateSize() + ResizeObserver so all tiles render immediately.
+  useEffect(() => {
+    const container = map.getContainer();
+    const syncSizeAndView = () => {
+      map.invalidateSize({ animate: false });
+      if (fitBoundsEnabled && routePath.length >= 2) {
+        const bounds = L.latLngBounds(routePath.map((p) => [p.lat, p.lng] as [number, number]));
+        if (bounds.isValid()) {
+          map.fitBounds(bounds, { padding: [44, 44], maxZoom: 14, animate: false });
+        }
+      }
+    };
+
+    const timers = [0, 100, 250, 500].map((ms) => setTimeout(syncSizeAndView, ms));
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined" && container) {
+      observer = new ResizeObserver(() => {
+        map.invalidateSize({ animate: false });
+      });
+      observer.observe(container);
+    }
+
+    return () => {
+      timers.forEach((t) => clearTimeout(t));
+      observer?.disconnect();
+    };
+  }, [map, fitBoundsEnabled, routePath]);
 
   useEffect(() => {
     if (fitBoundsEnabled && routePath.length >= 2 && lastFitKeyRef.current !== fitKey) {
@@ -166,37 +295,80 @@ function inferPinLabel(marker: MapMarkerItem): string | undefined {
   return undefined;
 }
 
+function readPersistedViewport(persistKey?: string): { center: GeoCoordinate; zoom: number } | null {
+  if (!persistKey || typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(`lodbod:map:${persistKey}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { lat?: number; lng?: number; zoom?: number };
+    if (
+      Number.isFinite(parsed.lat) &&
+      Number.isFinite(parsed.lng) &&
+      Number.isFinite(parsed.zoom)
+    ) {
+      return {
+        center: { lat: parsed.lat!, lng: parsed.lng! },
+        zoom: Math.min(18, Math.max(4, parsed.zoom!)),
+      };
+    }
+  } catch {
+    // Ignore invalid storage data
+  }
+  return null;
+}
+
 export default function MapCanvasInner({
   center = { lat: 27.671041, lng: 85.307422 },
   zoom = 8,
   height = 420,
-  tileUrl = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+  tileUrl,
+  defaultLayer = "osm",
+  showLayerSwitcher = true,
   vehicles = [],
   markers = [],
+  pois = [],
+  heatPoints = [],
+  userLocation = null,
   routePoints = [],
   checkpoints = [],
   clusterGridDegrees = 0.08,
   autoRoute,
+  requestAlternatives = false,
+  requestSteps = false,
+  selectedRouteId,
   showDirectionArrows = true,
   showRouteTruck,
   fitBounds,
+  persistKey,
   onSelectVehicle,
+  onSelectMarker,
   onMapClick,
   onMarkerDragEnd,
   onRouteResolved,
+  onSelectRouteOption,
+  onBoundsChange,
 }: MapCanvasInnerProps) {
+  const [layerId, setLayerId] = useState<MapLayerId>(defaultLayer);
+  const [localSelectedAltId, setLocalSelectedAltId] = useState<string>("route-0");
+
+  const initialViewport = useMemo(
+    () => readPersistedViewport(persistKey) ?? { center, zoom },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [persistKey]
+  );
+
   const shouldAutoRoute =
-    (autoRoute ?? true) && routePoints.length >= 2 && routePoints.length <= 5;
+    (autoRoute ?? true) && routePoints.length >= 2 && routePoints.length <= 10;
   const shouldFitBounds = fitBounds ?? (routePoints.length >= 2 && !onMapClick);
   const shouldShowRouteTruck =
     (showRouteTruck ?? true) && routePoints.length >= 2 && vehicles.length === 0;
 
   const routeKey = useMemo(
     () =>
-      routePoints
+      `${routePoints
         .map((p) => `${p.lat.toFixed(5)},${p.lng.toFixed(5)}`)
-        .join(";"),
-    [routePoints]
+        .join(";")}|alt=${requestAlternatives}|steps=${requestSteps}`,
+    [routePoints, requestAlternatives, requestSteps]
   );
 
   const onRouteResolvedRef = useRef(onRouteResolved);
@@ -215,13 +387,18 @@ export default function MapCanvasInner({
 
     bffFetch<RoadRouteResult>("geo/route", {
       method: "POST",
-      body: { waypoints: routePoints },
+      body: {
+        waypoints: routePoints,
+        alternatives: requestAlternatives,
+        steps: requestSteps,
+      },
       signal: controller.signal,
     })
       .then((res) => {
         if (controller.signal.aborted) return;
         const route = res.success && res.data && res.data.geometry?.length >= 2 ? res.data : null;
         setResolvedState({ key: routeKey, route });
+        setLocalSelectedAltId("route-0");
         if (route) {
           onRouteResolvedRef.current?.({
             distanceKm: route.distanceKm,
@@ -229,6 +406,10 @@ export default function MapCanvasInner({
             durationSeconds: route.durationSeconds,
             durationText: route.durationText,
             source: route.source,
+            alternatives: route.alternatives,
+            instructions: route.instructions,
+            fuelEstimate: route.fuelEstimate,
+            truckAdvisory: route.truckAdvisory,
           });
         }
       })
@@ -241,11 +422,21 @@ export default function MapCanvasInner({
     return () => {
       controller.abort();
     };
-  }, [shouldAutoRoute, routeKey, routePoints]);
+  }, [shouldAutoRoute, routeKey, routePoints, requestAlternatives, requestSteps]);
 
   const activeRoute = shouldAutoRoute && resolvedState?.key === routeKey ? resolvedState.route : null;
   const routeLoading = shouldAutoRoute && resolvedState?.key !== routeKey;
-  const displayPath = activeRoute?.geometry ?? routePoints;
+
+  const effectiveSelectedId = selectedRouteId ?? localSelectedAltId;
+  const selectedAltOption = useMemo(() => {
+    if (!activeRoute || effectiveSelectedId === "route-0") return null;
+    return activeRoute.alternatives?.find((a) => a.id === effectiveSelectedId) ?? null;
+  }, [activeRoute, effectiveSelectedId]);
+
+  const displayPath = selectedAltOption?.geometry ?? activeRoute?.geometry ?? routePoints;
+  const displayDistanceKm = selectedAltOption?.distanceKm ?? activeRoute?.distanceKm;
+  const displayDurationText = selectedAltOption?.durationText ?? activeRoute?.durationText;
+  const displayFuel = selectedAltOption?.fuelEstimate ?? activeRoute?.fuelEstimate;
 
   const [animTick, setAnimTick] = useState(0);
   useEffect(() => {
@@ -290,6 +481,9 @@ export default function MapCanvasInner({
     });
   }, [vehicles, clusterGridDegrees]);
 
+  const activeLayer = MAP_LAYERS[layerId];
+  const resolvedTileUrl = tileUrl && layerId === "osm" ? tileUrl : activeLayer.url;
+
   return (
     <div
       style={{
@@ -301,6 +495,48 @@ export default function MapCanvasInner({
         border: `1px solid ${color.BORDER_GREY}`,
       }}
     >
+      {showLayerSwitcher && (
+        <div
+          className="lodbod-layer-switcher"
+          style={{
+            position: "absolute",
+            bottom: 22,
+            left: 10,
+            zIndex: 500,
+            background: "rgba(255,255,255,0.94)",
+            border: `1px solid ${color.BORDER_GREY}`,
+            borderRadius: 8,
+            padding: 3,
+            display: "flex",
+            gap: 2,
+            boxShadow: "0 2px 8px rgba(15,23,42,0.16)",
+          }}
+        >
+          {(Object.keys(MAP_LAYERS) as MapLayerId[]).map((id) => {
+            const active = layerId === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setLayerId(id)}
+                style={{
+                  border: "none",
+                  borderRadius: 6,
+                  padding: "3px 8px",
+                  fontSize: 11,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                  background: active ? color.PRIMARY : "transparent",
+                  color: active ? "#FFFFFF" : color.TEXT_COLOR,
+                }}
+              >
+                {MAP_LAYERS[id].label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {(routeLoading || activeRoute) && (
         <div
           style={{
@@ -308,7 +544,7 @@ export default function MapCanvasInner({
             top: 10,
             right: 10,
             zIndex: 500,
-            background: "rgba(15, 23, 42, 0.86)",
+            background: "rgba(15, 23, 42, 0.88)",
             color: "#FFFFFF",
             backdropFilter: "blur(6px)",
             borderRadius: 999,
@@ -336,8 +572,9 @@ export default function MapCanvasInner({
                 }}
               />
               <span>
-                {activeRoute.source === "osrm" ? "Road" : "Est. Road"} · {activeRoute.distanceKm}{" "}
-                km · ~{activeRoute.durationText}
+                {activeRoute.source === "osrm" ? "Road" : "Est. Road"} · {displayDistanceKm} km · ~
+                {displayDurationText}
+                {displayFuel && displayFuel.litres > 0 ? ` · ${displayFuel.litres}L` : ""}
               </span>
             </>
           ) : null}
@@ -345,15 +582,12 @@ export default function MapCanvasInner({
       )}
 
       <MapContainer
-        center={[center.lat, center.lng]}
-        zoom={zoom}
+        center={[initialViewport.center.lat, initialViewport.center.lng]}
+        zoom={initialViewport.zoom}
         style={{ width: "100%", height: "100%" }}
         scrollWheelZoom
       >
-        <TileLayer
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-          url={tileUrl}
-        />
+        <TileLayer key={layerId} attribution={activeLayer.attribution} url={resolvedTileUrl} />
         <MapViewportController
           center={center}
           zoom={zoom}
@@ -361,17 +595,91 @@ export default function MapCanvasInner({
           fitBoundsEnabled={shouldFitBounds}
           fitKey={`${routeKey}:${activeRoute?.source ?? "raw"}`}
         />
-        {onMapClick && <ClickHandler onMapClick={onMapClick} />}
+        <MapEventBridge
+          onMapClick={onMapClick}
+          onBoundsChange={onBoundsChange}
+          persistKey={persistKey}
+        />
 
+        {/* Heatmap density circles */}
+        {heatPoints.map((hp, idx) => {
+          const isVeh = hp.kind === "vehicle";
+          const radius = Math.min(36, 12 + hp.weight * 6);
+          return (
+            <CircleMarker
+              key={`hp-${idx}-${hp.lat.toFixed(3)}`}
+              center={[hp.lat, hp.lng]}
+              radius={radius}
+              pathOptions={{
+                color: isVeh ? "#0284C7" : "#EA580C",
+                fillColor: isVeh ? "#38BDF8" : "#F97316",
+                fillOpacity: 0.32,
+                weight: 1.5,
+              }}
+            >
+              <Popup>
+                <strong>{hp.label ?? (isVeh ? "Vehicle Cluster" : "Demand Zone")}</strong>
+                <div>
+                  {isVeh ? "Vehicles" : "Shipments"}: {hp.weight}
+                </div>
+              </Popup>
+            </CircleMarker>
+          );
+        })}
+
+        {/* Alternative dashed routes */}
+        {activeRoute?.alternatives?.map((alt) => {
+          const isSelected = effectiveSelectedId === alt.id;
+          if (isSelected) return null;
+          return (
+            <Polyline
+              key={alt.id}
+              positions={alt.geometry.map((p) => [p.lat, p.lng])}
+              pathOptions={{
+                color: "#64748B",
+                weight: 4,
+                opacity: 0.65,
+                dashArray: "8 8",
+              }}
+              eventHandlers={{
+                click: () => {
+                  setLocalSelectedAltId(alt.id);
+                  onSelectRouteOption?.(alt);
+                },
+              }}
+            >
+              <Popup>
+                <strong>{alt.label}</strong>
+                <div>
+                  {alt.distanceKm} km · ~{alt.durationText} · {alt.fuelEstimate.litres}L diesel
+                </div>
+              </Popup>
+            </Polyline>
+          );
+        })}
+
+        {/* Active road path */}
         {displayPath.length > 1 && (
           <>
             <Polyline
               positions={displayPath.map((p) => [p.lat, p.lng])}
-              pathOptions={{ color: "#1E3A8A", weight: 8, opacity: 0.22, lineCap: "round", lineJoin: "round" }}
+              pathOptions={{
+                color: "#1E3A8A",
+                weight: 8,
+                opacity: 0.22,
+                lineCap: "round",
+                lineJoin: "round",
+              }}
             />
             <Polyline
               positions={displayPath.map((p) => [p.lat, p.lng])}
-              pathOptions={{ color: color.PRIMARY, weight: 4.5, opacity: 0.95, lineCap: "round", lineJoin: "round" }}
+              pathOptions={{
+                color: color.PRIMARY,
+                weight: 4.5,
+                opacity: 0.95,
+                lineCap: "round",
+                lineJoin: "round",
+              }}
             />
             <Polyline
               positions={displayPath.map((p) => [p.lat, p.lng])}
@@ -397,13 +705,13 @@ export default function MapCanvasInner({
               bearingDeg: animatedTruckPoint.bearingDeg,
               primaryColor: color.PRIMARY,
               status: "EN_ROUTE",
-              label: activeRoute ? `${activeRoute.distanceKm} km` : "Freight",
+              label: displayDistanceKm ? `${displayDistanceKm} km` : "Freight",
               size: 54,
             })}
             zIndexOffset={600}
           >
             <Popup>
-              <div style={{ minWidth: 150 }}>
+              <div style={{ minWidth: 155 }}>
                 <div style={{ fontWeight: 700, color: color.TEXT_COLOR }}>
                   3D Freight Route Preview
                 </div>
@@ -412,8 +720,9 @@ export default function MapCanvasInner({
                     <div>
                       Mode: {activeRoute.source === "osrm" ? "OSRM Driving Road" : "Est. Highway"}
                     </div>
-                    <div>Distance: {activeRoute.distanceKm} km</div>
-                    <div>ETA: ~{activeRoute.durationText}</div>
+                    <div>Distance: {displayDistanceKm} km</div>
+                    <div>ETA: ~{displayDurationText}</div>
+                    {displayFuel && <div>Est. Fuel: {displayFuel.litres}L (NPR {displayFuel.costNpr.toLocaleString()})</div>}
                   </>
                 ) : (
                   <div>Directional corridor from Pickup to Delivery</div>
@@ -422,6 +731,42 @@ export default function MapCanvasInner({
             </Popup>
           </Marker>
         )}
+
+        {userLocation && (
+          <Marker
+            key="user-gps"
+            position={[userLocation.lat, userLocation.lng]}
+            icon={createUserGpsIcon()}
+            zIndexOffset={700}
+          >
+            <Popup>
+              <strong>Your Current Location</strong>
+              <div>
+                {userLocation.lat.toFixed(5)}, {userLocation.lng.toFixed(5)}
+              </div>
+            </Popup>
+          </Marker>
+        )}
+
+        {pois.map((poi) => (
+          <Marker
+            key={poi.id}
+            position={[poi.lat, poi.lng]}
+            icon={createPoiIcon(poi.category)}
+          >
+            <Popup>
+              <div style={{ minWidth: 160 }}>
+                <div style={{ fontWeight: 700, color: color.TEXT_COLOR }}>{poi.name}</div>
+                <div style={{ textTransform: "capitalize", fontSize: 12 }}>
+                  {poi.category.replace("_", " ")} · {(poi.distanceMeters / 1000).toFixed(1)} km
+                </div>
+                {poi.address && <div style={{ fontSize: 12 }}>{poi.address}</div>}
+                {poi.phone && <div style={{ fontSize: 12 }}>Tel: {poi.phone}</div>}
+                {poi.openingHours && <div style={{ fontSize: 11 }}>{poi.openingHours}</div>}
+              </div>
+            </Popup>
+          </Marker>
+        ))}
 
         {clusteredVehicles.map((item) => {
           if (item.type === "cluster") {
@@ -483,16 +828,17 @@ export default function MapCanvasInner({
             position={[m.lat, m.lng]}
             icon={createPinIcon(m.color ?? color.PRIMARY, inferPinLabel(m))}
             draggable={Boolean(m.draggable)}
-            eventHandlers={
-              m.draggable && onMarkerDragEnd
+            eventHandlers={{
+              ...(onSelectMarker ? { click: () => onSelectMarker(m) } : {}),
+              ...(m.draggable && onMarkerDragEnd
                 ? {
                     dragend: (e) => {
                       const pos = e.target.getLatLng();
                       onMarkerDragEnd(m.id, { lat: pos.lat, lng: pos.lng });
                     },
                   }
-                : undefined
-            }
+                : {}),
+            }}
           >
             <Popup>
               <strong>{m.title}</strong>

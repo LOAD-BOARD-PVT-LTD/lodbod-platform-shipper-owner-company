@@ -18,6 +18,7 @@ import {
   Card,
   Checkbox,
   Col,
+  Collapse,
   Descriptions,
   Divider,
   Form,
@@ -25,6 +26,7 @@ import {
   InputNumber,
   Modal,
   Row,
+  Segmented,
   Select,
   Space,
   Spin,
@@ -59,6 +61,14 @@ import NepaliDateInput from "@/features/shared/components/NepaliDateInput";
 import PageHeader from "@/features/shared/components/PageHeader";
 import { bffFetch, bffProxy } from "@/features/shared/utils/bffClient";
 import { useDebouncedValue } from "@/features/shared/hooks/useDebouncedValue";
+import {
+  loadRecentSearches,
+  loadSavedPlaces,
+  recordRecentSearch,
+  savePlace,
+  type RecentSearchItem,
+} from "@/features/shared/utils/savedPlacesStore";
+import type { SavedPlaceItem, SavedPlaceKind } from "@/core/geo/types";
 import { useUnsavedChangesGuard } from "@/features/shared/hooks/useUnsavedChangesGuard";
 import { normalizeShipper } from "@/features/users-roles/normalizers";
 import { unwrapList } from "@/features/shared/utils/dataUtils";
@@ -226,9 +236,14 @@ export function OrderCreateWizard({
   const [locatingGps, setLocatingGps] = useState(false);
   const [roadRouteInfo, setRoadRouteInfo] = useState<ResolvedRouteInfo | null>(null);
   const [mapSearchQuery, setMapSearchQuery] = useState("");
+  const [searchLang, setSearchLang] = useState<"en" | "ne">("en");
   const [osmMapHits, setOsmMapHits] = useState<OsmSearchPlace[]>([]);
   const [osmPickupHits, setOsmPickupHits] = useState<OsmSearchPlace[]>([]);
   const [osmDeliveryHits, setOsmDeliveryHits] = useState<OsmSearchPlace[]>([]);
+  const [recentPlaces, setRecentPlaces] = useState<RecentSearchItem[]>(() => loadRecentSearches());
+  const [savedPlaces, setSavedPlaces] = useState<SavedPlaceItem[]>(() => loadSavedPlaces());
+  const [saveKind, setSaveKind] = useState<SavedPlaceKind>("warehouse");
+  const [selectedRouteId, setSelectedRouteId] = useState<string>("route-0");
 
   const debouncedPickupQuery = useDebouncedValue(pickupLocation, 350);
   const debouncedDeliveryQuery = useDebouncedValue(deliveryLocation, 350);
@@ -557,7 +572,12 @@ export function OrderCreateWizard({
     const controller = new AbortController();
     bffFetch<RoadRouteResult>("geo/route", {
       method: "POST",
-      body: { waypoints: [pickupCoord, deliveryCoord] },
+      body: {
+        waypoints: [pickupCoord, deliveryCoord],
+        alternatives: true,
+        steps: true,
+        vehicleProfile: { weightTons: totalWeight || 10 },
+      },
       signal: controller.signal,
     })
       .then((res) => {
@@ -568,13 +588,18 @@ export function OrderCreateWizard({
           durationSeconds: res.data.durationSeconds,
           durationText: res.data.durationText,
           source: res.data.source,
+          alternatives: res.data.alternatives,
+          instructions: res.data.instructions,
+          fuelEstimate: res.data.fuelEstimate,
+          truckAdvisory: res.data.truckAdvisory,
         });
+        setSelectedRouteId("route-0");
       })
       .catch(() => {
         // Fallback smoothly to straight-line estimate
       });
     return () => controller.abort();
-  }, [pickupCoord, deliveryCoord]);
+  }, [pickupCoord, deliveryCoord, totalWeight]);
 
   // Live OpenStreetMap place search for Pickup AutoComplete
   useEffect(() => {
@@ -582,7 +607,7 @@ export function OrderCreateWizard({
     if (q.length < 3) return;
     const controller = new AbortController();
     bffFetch<OsmSearchPlace[]>("geo/search", {
-      query: { q, limit: 6 },
+      query: { q, limit: 6, lang: searchLang },
       signal: controller.signal,
     })
       .then((res) => {
@@ -592,7 +617,7 @@ export function OrderCreateWizard({
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [debouncedPickupQuery]);
+  }, [debouncedPickupQuery, searchLang]);
 
   // Live OpenStreetMap place search for Delivery AutoComplete
   useEffect(() => {
@@ -600,7 +625,7 @@ export function OrderCreateWizard({
     if (q.length < 3) return;
     const controller = new AbortController();
     bffFetch<OsmSearchPlace[]>("geo/search", {
-      query: { q, limit: 6 },
+      query: { q, limit: 6, lang: searchLang },
       signal: controller.signal,
     })
       .then((res) => {
@@ -610,7 +635,7 @@ export function OrderCreateWizard({
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [debouncedDeliveryQuery]);
+  }, [debouncedDeliveryQuery, searchLang]);
 
   // Live OpenStreetMap place search inside Map Pin Modal
   useEffect(() => {
@@ -618,7 +643,7 @@ export function OrderCreateWizard({
     if (!mapModalTarget || q.length < 2) return;
     const controller = new AbortController();
     bffFetch<OsmSearchPlace[]>("geo/search", {
-      query: { q, limit: 6 },
+      query: { q, limit: 6, lang: searchLang },
       signal: controller.signal,
     })
       .then((res) => {
@@ -628,7 +653,7 @@ export function OrderCreateWizard({
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [debouncedMapSearchQuery, mapModalTarget]);
+  }, [debouncedMapSearchQuery, mapModalTarget, searchLang]);
 
   const pickupOptions = useMemo(() => {
     const seen = new Set<string>();
@@ -1904,6 +1929,7 @@ export function OrderCreateWizard({
 
       <Modal
         open={Boolean(mapModalTarget)}
+        centered
         title={`Pin ${mapModalTarget === "pickup" ? "Pickup" : "Delivery"} Location (OpenStreetMap)`}
         onCancel={() => {
           setMapModalTarget(null);
@@ -1915,11 +1941,12 @@ export function OrderCreateWizard({
           setMapSearchQuery("");
           setOsmMapHits([]);
         }}
-        width={860}
+        width={880}
+        styles={{ body: { maxHeight: "76vh", overflowY: "auto", paddingTop: 8 } }}
       >
-        <Space direction="vertical" size={10} style={{ width: "100%", marginBottom: 12 }}>
-          <Row gutter={8} align="middle">
-            <Col xs={24} sm={17}>
+        <Space direction="vertical" size={8} style={{ width: "100%", marginBottom: 10 }}>
+          <Row gutter={[8, 8]} align="middle">
+            <Col xs={24} sm={13}>
               <AutoComplete
                 style={{ width: "100%" }}
                 value={mapSearchQuery}
@@ -1935,17 +1962,36 @@ export function OrderCreateWizard({
                       setDeliveryCoord(coord);
                       setDeliveryLocation(hit.label);
                     }
+                    setRecentPlaces(
+                      recordRecentSearch({ label: hit.label, lat: hit.lat, lng: hit.lng })
+                    );
                   }
                 }}
                 options={osmMapHits.map((h) => ({
                   value: h.label,
                   label: `${h.label} (${h.lat.toFixed(4)}, ${h.lng.toFixed(4)})`,
                 }))}
-                placeholder="Search OpenStreetMap street, chowk, highway, or city..."
+                placeholder={
+                  searchLang === "ne"
+                    ? "सडक, चोक, राजमार्ग वा सहर खोज्नुहोस्..."
+                    : "Search OpenStreetMap street, chowk, highway, or city..."
+                }
                 allowClear
               />
             </Col>
-            <Col xs={24} sm={7}>
+            <Col xs={10} sm={4}>
+              <Segmented
+                block
+                size="small"
+                value={searchLang}
+                onChange={(v) => setSearchLang(v as "en" | "ne")}
+                options={[
+                  { label: "EN", value: "en" },
+                  { label: "नेपाली", value: "ne" },
+                ]}
+              />
+            </Col>
+            <Col xs={14} sm={7}>
               <Button
                 block
                 icon={<AimOutlined />}
@@ -1956,12 +2002,142 @@ export function OrderCreateWizard({
               </Button>
             </Col>
           </Row>
+
+          {/* Manual lat/lng precision inputs + Save Place */}
+          <Row gutter={[8, 6]} align="middle">
+            <Col xs={8} sm={5}>
+              <InputNumber
+                size="small"
+                style={{ width: "100%" }}
+                step={0.0005}
+                min={-90}
+                max={90}
+                addonBefore="Lat"
+                value={mapModalTarget === "pickup" ? pickupCoord.lat : deliveryCoord.lat}
+                onChange={(v) => {
+                  const num = Number(v);
+                  if (!Number.isFinite(num) || !mapModalTarget) return;
+                  if (mapModalTarget === "pickup") {
+                    setPickupCoord((prev) => ({ ...prev, lat: num }));
+                  } else {
+                    setDeliveryCoord((prev) => ({ ...prev, lat: num }));
+                  }
+                }}
+              />
+            </Col>
+            <Col xs={8} sm={5}>
+              <InputNumber
+                size="small"
+                style={{ width: "100%" }}
+                step={0.0005}
+                min={-180}
+                max={180}
+                addonBefore="Lng"
+                value={mapModalTarget === "pickup" ? pickupCoord.lng : deliveryCoord.lng}
+                onChange={(v) => {
+                  const num = Number(v);
+                  if (!Number.isFinite(num) || !mapModalTarget) return;
+                  if (mapModalTarget === "pickup") {
+                    setPickupCoord((prev) => ({ ...prev, lng: num }));
+                  } else {
+                    setDeliveryCoord((prev) => ({ ...prev, lng: num }));
+                  }
+                }}
+              />
+            </Col>
+            <Col xs={8} sm={6}>
+              <Select
+                size="small"
+                style={{ width: "100%" }}
+                value={saveKind}
+                onChange={(v) => setSaveKind(v)}
+                options={[
+                  { label: "Warehouse", value: "warehouse" },
+                  { label: "Factory", value: "factory" },
+                  { label: "Depot", value: "depot" },
+                  { label: "Home", value: "home" },
+                ]}
+              />
+            </Col>
+            <Col xs={24} sm={8}>
+              <Button
+                size="small"
+                block
+                onClick={() => {
+                  if (!mapModalTarget) return;
+                  const coord = mapModalTarget === "pickup" ? pickupCoord : deliveryCoord;
+                  const label = mapModalTarget === "pickup" ? pickupLocation : deliveryLocation;
+                  setSavedPlaces(
+                    savePlace({
+                      label: label || `${coord.lat.toFixed(4)}, ${coord.lng.toFixed(4)}`,
+                      kind: saveKind,
+                      lat: coord.lat,
+                      lng: coord.lng,
+                    })
+                  );
+                  message.success(`Saved to ${saveKind} places.`);
+                }}
+              >
+                Save Current Place
+              </Button>
+            </Col>
+          </Row>
+
+          {/* Recent Searches & Saved Places chips */}
+          {(savedPlaces.length > 0 || recentPlaces.length > 0) && (
+            <Space wrap size={[4, 4]}>
+              {savedPlaces.slice(0, 4).map((sp) => (
+                <Tag
+                  key={sp.id}
+                  color="purple"
+                  style={{ cursor: "pointer" }}
+                  onClick={() => {
+                    if (!mapModalTarget) return;
+                    if (mapModalTarget === "pickup") {
+                      setPickupCoord({ lat: sp.lat, lng: sp.lng });
+                      setPickupLocation(sp.label);
+                    } else {
+                      setDeliveryCoord({ lat: sp.lat, lng: sp.lng });
+                      setDeliveryLocation(sp.label);
+                    }
+                  }}
+                >
+                  [{sp.kind}] {sp.label.slice(0, 22)}
+                </Tag>
+              ))}
+              {recentPlaces.slice(0, 3).map((rp) => (
+                <Tag
+                  key={`${rp.label}-${rp.ts}`}
+                  style={{ cursor: "pointer" }}
+                  onClick={() => {
+                    if (!mapModalTarget) return;
+                    if (mapModalTarget === "pickup") {
+                      setPickupCoord({ lat: rp.lat, lng: rp.lng });
+                      setPickupLocation(rp.label);
+                    } else {
+                      setDeliveryCoord({ lat: rp.lat, lng: rp.lng });
+                      setDeliveryLocation(rp.label);
+                    }
+                  }}
+                >
+                  Recent: {rp.label.slice(0, 20)}
+                </Tag>
+              ))}
+            </Space>
+          )}
+
           <Space wrap>
             <Tag color="blue">
               {roadRouteInfo
                 ? `${roadRouteInfo.source === "osrm" ? "Road" : "Est. Road"}: ${roadRouteInfo.distanceKm} km · ~${roadRouteInfo.durationText}`
                 : `Estimated Distance: ~${distanceKm} km`}
             </Tag>
+            {roadRouteInfo?.fuelEstimate && (
+              <Tag color="orange">
+                Est. Fuel: {roadRouteInfo.fuelEstimate.litres}L (~NPR{" "}
+                {roadRouteInfo.fuelEstimate.costNpr.toLocaleString()})
+              </Tag>
+            )}
             <Tag color="green">
               {mapModalTarget === "pickup"
                 ? `Pickup: ${pickupCoord.lat.toFixed(5)}, ${pickupCoord.lng.toFixed(5)}`
@@ -1969,12 +2145,40 @@ export function OrderCreateWizard({
             </Tag>
             {resolvingGeo && <Tag color="processing">Resolving exact OSM address...</Tag>}
           </Space>
+
+          {/* Alternative route selector chips */}
+          {roadRouteInfo?.alternatives && roadRouteInfo.alternatives.length > 0 && (
+            <Space wrap size={[6, 4]}>
+              <Tag
+                color={selectedRouteId === "route-0" ? "blue" : "default"}
+                style={{ cursor: "pointer" }}
+                onClick={() => setSelectedRouteId("route-0")}
+              >
+                Primary ({roadRouteInfo.distanceKm} km · ~{roadRouteInfo.durationText})
+              </Tag>
+              {roadRouteInfo.alternatives.map((alt) => (
+                <Tag
+                  key={alt.id}
+                  color={selectedRouteId === alt.id ? "blue" : "default"}
+                  style={{ cursor: "pointer" }}
+                  onClick={() => setSelectedRouteId(alt.id)}
+                >
+                  {alt.label} ({alt.distanceKm} km · ~{alt.durationText})
+                </Tag>
+              ))}
+            </Space>
+          )}
         </Space>
+
         <MapCanvas
           center={mapModalTarget === "pickup" ? pickupCoord : deliveryCoord}
           zoom={12}
-          height={420}
+          height={340}
           fitBounds={false}
+          requestAlternatives
+          requestSteps
+          selectedRouteId={selectedRouteId}
+          onSelectRouteOption={(opt) => setSelectedRouteId(opt.id)}
           markers={[
             {
               id: "pickup",
@@ -2006,6 +2210,41 @@ export function OrderCreateWizard({
           }}
           onRouteResolved={(info) => setRoadRouteInfo(info)}
         />
+
+        {roadRouteInfo?.truckAdvisory && (
+          <Alert
+            type="warning"
+            showIcon
+            style={{ marginTop: 10 }}
+            message="Heavy Truck Verification Advisory"
+            description={roadRouteInfo.truckAdvisory.warnings.join(" ")}
+          />
+        )}
+
+        {roadRouteInfo?.instructions && roadRouteInfo.instructions.length > 0 && (
+          <Collapse
+            size="small"
+            style={{ marginTop: 8 }}
+            items={[
+              {
+                key: "steps",
+                label: `Turn-by-Turn Road Instructions (${roadRouteInfo.instructions.length} steps)`,
+                children: (
+                  <ol style={{ margin: 0, paddingLeft: 18, maxHeight: 160, overflowY: "auto" }}>
+                    {roadRouteInfo.instructions.map((s) => (
+                      <li key={s.index} style={{ fontSize: 12, marginBottom: 4 }}>
+                        {s.text}{" "}
+                        <Typography.Text type="secondary">
+                          ({(s.distanceMeters / 1000).toFixed(1)} km)
+                        </Typography.Text>
+                      </li>
+                    ))}
+                  </ol>
+                ),
+              },
+            ]}
+          />
+        )}
       </Modal>
     </div>
   );

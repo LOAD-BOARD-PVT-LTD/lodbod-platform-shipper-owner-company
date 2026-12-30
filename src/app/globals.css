@@ -61,7 +61,17 @@ body {
   background-color: var(--lodbod-primary);
 }
 
-.lodbod-map-pin {
+.leaflet-container img {
+  max-width: none !important;
+  max-height: none !important;
+}
+
+.lodbod-map-pin,
+.lodbod-3d-truck,
+.lodbod-route-arrow,
+.lodbod-map-cluster,
+.lodbod-poi-pin,
+.lodbod-user-gps {
   background: transparent;
   border: none;
 }

@@ -206,6 +206,25 @@ export function buildSidebarMenu(
     });
   }
 
+  if (
+    can([
+      "device_location:list",
+      "device_location:list_all",
+      "order:list",
+      "order:list_all",
+      "bid_request:list",
+      "bid_request:list_all",
+    ])
+  ) {
+    topItems.push({
+      key: "map-intelligence",
+      label: "Map Intelligence",
+      textLabel: "Map Intelligence",
+      icon: <CompassOutlined />,
+      href: "/map-intelligence",
+    });
+  }
+
   if (can("role:list_all")) {
     topItems.push({
       key: "roles",

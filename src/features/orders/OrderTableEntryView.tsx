@@ -17,6 +17,7 @@ import {
   InputNumber,
   Modal,
   Row,
+  Segmented,
   Select,
   Space,
   Table,
@@ -42,6 +43,13 @@ import MapCanvas, { type ResolvedRouteInfo } from "@/features/shared/components/
 import NepaliDateInput from "@/features/shared/components/NepaliDateInput";
 import PageHeader from "@/features/shared/components/PageHeader";
 import { useDebouncedValue } from "@/features/shared/hooks/useDebouncedValue";
+import {
+  loadRecentSearches,
+  loadSavedPlaces,
+  recordRecentSearch,
+  type RecentSearchItem,
+} from "@/features/shared/utils/savedPlacesStore";
+import type { SavedPlaceItem } from "@/core/geo/types";
 import { bffFetch, bffProxy } from "@/features/shared/utils/bffClient";
 import { normalizeShipper } from "@/features/users-roles/normalizers";
 import { unwrapList } from "@/features/shared/utils/dataUtils";
@@ -136,7 +144,10 @@ export function OrderTableEntryView() {
   const [mapTarget, setMapTarget] = useState<"pickup" | "delivery" | null>(null);
   const [mapCoord, setMapCoord] = useState<GeoCoordinate>({ lat: 27.0104, lng: 84.8777 });
   const [mapSearchQuery, setMapSearchQuery] = useState("");
+  const [searchLang, setSearchLang] = useState<"en" | "ne">("en");
   const [osmMapHits, setOsmMapHits] = useState<OsmSearchPlace[]>([]);
+  const [recentPlaces, setRecentPlaces] = useState<RecentSearchItem[]>(() => loadRecentSearches());
+  const [savedPlaces] = useState<SavedPlaceItem[]>(() => loadSavedPlaces());
   const [roadRouteInfo, setRoadRouteInfo] = useState<ResolvedRouteInfo | null>(null);
   const [resolvingGeo, setResolvingGeo] = useState(false);
   const debouncedMapSearchQuery = useDebouncedValue(mapSearchQuery, 350);
@@ -146,7 +157,7 @@ export function OrderTableEntryView() {
     if (!mapTarget || q.length < 2) return;
     const controller = new AbortController();
     bffFetch<OsmSearchPlace[]>("geo/search", {
-      query: { q, limit: 6 },
+      query: { q, limit: 6, lang: searchLang },
       signal: controller.signal,
     })
       .then((res) => {
@@ -156,7 +167,7 @@ export function OrderTableEntryView() {
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [debouncedMapSearchQuery, mapTarget]);
+  }, [debouncedMapSearchQuery, mapTarget, searchLang]);
 
   useEffect(() => {
     let active = true;
@@ -781,6 +792,7 @@ export function OrderTableEntryView() {
 
       <Modal
         open={Boolean(mapTarget)}
+        centered
         title={`Select ${mapTarget === "pickup" ? "Pickup" : "Delivery"} Coordinate (OpenStreetMap)`}
         onCancel={() => {
           setMapTarget(null);
@@ -793,10 +805,11 @@ export function OrderTableEntryView() {
           setOsmMapHits([]);
         }}
         width={840}
+        styles={{ body: { maxHeight: "76vh", overflowY: "auto", paddingTop: 8 } }}
       >
-        <Space direction="vertical" size={10} style={{ width: "100%", marginBottom: 12 }}>
-          <Row gutter={8}>
-            <Col span={24}>
+        <Space direction="vertical" size={8} style={{ width: "100%", marginBottom: 10 }}>
+          <Row gutter={8} align="middle">
+            <Col xs={24} sm={19}>
               <AutoComplete
                 style={{ width: "100%" }}
                 value={mapSearchQuery}
@@ -814,17 +827,81 @@ export function OrderTableEntryView() {
                       updateMainRow("deliveryCoordinates", formatted);
                       updateMainRow("deliveryLocation", hit.label);
                     }
+                    setRecentPlaces(
+                      recordRecentSearch({ label: hit.label, lat: hit.lat, lng: hit.lng })
+                    );
                   }
                 }}
                 options={osmMapHits.map((h) => ({
                   value: h.label,
                   label: `${h.label} (${h.lat.toFixed(4)}, ${h.lng.toFixed(4)})`,
                 }))}
-                placeholder="Search OpenStreetMap street, chowk, highway, or city..."
+                placeholder={
+                  searchLang === "ne"
+                    ? "सडक, चोक, राजमार्ग वा सहर खोज्नुहोस्..."
+                    : "Search OpenStreetMap street, chowk, highway, or city..."
+                }
                 allowClear
               />
             </Col>
+            <Col xs={24} sm={5}>
+              <Segmented
+                block
+                size="small"
+                value={searchLang}
+                onChange={(v) => setSearchLang(v as "en" | "ne")}
+                options={[
+                  { label: "EN", value: "en" },
+                  { label: "नेपाली", value: "ne" },
+                ]}
+              />
+            </Col>
           </Row>
+          {(savedPlaces.length > 0 || recentPlaces.length > 0) && (
+            <Space wrap size={[4, 4]}>
+              {savedPlaces.slice(0, 3).map((sp) => (
+                <Tag
+                  key={sp.id}
+                  color="purple"
+                  style={{ cursor: "pointer" }}
+                  onClick={() => {
+                    if (!mapTarget) return;
+                    const formatted = `${sp.lat.toFixed(5)}, ${sp.lng.toFixed(5)}`;
+                    setMapCoord({ lat: sp.lat, lng: sp.lng });
+                    if (mapTarget === "pickup") {
+                      updateMainRow("pickupCoordinates", formatted);
+                      updateMainRow("pickupLocation", sp.label);
+                    } else {
+                      updateMainRow("deliveryCoordinates", formatted);
+                      updateMainRow("deliveryLocation", sp.label);
+                    }
+                  }}
+                >
+                  [{sp.kind}] {sp.label.slice(0, 22)}
+                </Tag>
+              ))}
+              {recentPlaces.slice(0, 3).map((rp) => (
+                <Tag
+                  key={`${rp.label}-${rp.ts}`}
+                  style={{ cursor: "pointer" }}
+                  onClick={() => {
+                    if (!mapTarget) return;
+                    const formatted = `${rp.lat.toFixed(5)}, ${rp.lng.toFixed(5)}`;
+                    setMapCoord({ lat: rp.lat, lng: rp.lng });
+                    if (mapTarget === "pickup") {
+                      updateMainRow("pickupCoordinates", formatted);
+                      updateMainRow("pickupLocation", rp.label);
+                    } else {
+                      updateMainRow("deliveryCoordinates", formatted);
+                      updateMainRow("deliveryLocation", rp.label);
+                    }
+                  }}
+                >
+                  Recent: {rp.label.slice(0, 20)}
+                </Tag>
+              ))}
+            </Space>
+          )}
           <Space wrap>
             {roadRouteInfo && (
               <Tag color="blue">
@@ -841,7 +918,7 @@ export function OrderTableEntryView() {
         <MapCanvas
           center={mapCoord}
           zoom={12}
-          height={400}
+          height={340}
           fitBounds={false}
           markers={[
             {

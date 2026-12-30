@@ -5,6 +5,7 @@ import React from "react";
 import { Skeleton } from "antd";
 import type { MapCanvasInnerProps } from "./MapCanvasInner";
 
+export { MAP_LAYERS } from "./MapCanvasInner";
 export type {
   MapCanvasInnerProps,
   MapMarkerItem,
