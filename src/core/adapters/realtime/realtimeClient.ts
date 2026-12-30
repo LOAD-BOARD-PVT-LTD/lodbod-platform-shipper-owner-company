@@ -22,7 +22,6 @@ export class UnifiedRealtimeClient implements RealtimeAdapter {
     onAny: (cb: (eventName: string, payload: Record<string, unknown>) => void) => void;
   } | null = null;
   private nativeWs: WebSocket | null = null;
-  private mockInterval: ReturnType<typeof setInterval> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private manuallyDisconnected = false;
   private lastUrl = "";
@@ -76,10 +75,6 @@ export class UnifiedRealtimeClient implements RealtimeAdapter {
   }
 
   private cleanupTransport(): void {
-    if (this.mockInterval) {
-      clearInterval(this.mockInterval);
-      this.mockInterval = null;
-    }
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -130,7 +125,7 @@ export class UnifiedRealtimeClient implements RealtimeAdapter {
     this.setStatus("connecting");
 
     if (this.driver === "mock") {
-      this.startMockSimulator();
+      this.setStatus("disconnected");
       return;
     }
 
@@ -140,29 +135,6 @@ export class UnifiedRealtimeClient implements RealtimeAdapter {
     }
 
     this.connectRustNativeWs(wsUrl, tokenOrTicket);
-  }
-
-  private startMockSimulator(): void {
-    if (this.mockInterval) return;
-    let tick = 0;
-    this.setStatus("connected");
-    this.mockInterval = setInterval(() => {
-      tick += 1;
-      const offset = Math.sin(tick * 0.4) * 0.004;
-      this.emit("device.location", {
-        vehicleId: tick % 2 === 0 ? 501 : 502,
-        vehicleNumber: tick % 2 === 0 ? "Ma Pra-03-001-Kha-4821" : "Ba Pra-01-004-Kha-9104",
-        driverName: tick % 2 === 0 ? "Ramesh Gurung" : "Suman Tamang",
-        latitude: (tick % 2 === 0 ? 27.5162 : 27.7024) + offset,
-        longitude: (tick % 2 === 0 ? 84.8981 : 84.4272) + offset,
-        speed: 42 + (tick % 12),
-        heading: (tick * 25) % 360,
-        tripId: tick % 2 === 0 ? 701 : 702,
-        tripStatus: tick % 2 === 0 ? "en_route" : "journey_started",
-        locationReach: false,
-        timestamp: new Date().toISOString(),
-      });
-    }, 3500);
   }
 
   private async connectLegacySocketIo(wsUrl: string, tokenOrTicket: string): Promise<void> {

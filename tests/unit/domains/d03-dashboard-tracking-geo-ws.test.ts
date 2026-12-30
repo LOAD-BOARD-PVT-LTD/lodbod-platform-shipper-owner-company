@@ -748,7 +748,7 @@ describe("Domain 3 — Dashboard, Live Tracking, GeoCache & Realtime WS", () => 
   });
 
   describe("UnifiedRealtimeClient (mock, legacy Socket.IO, rust WebSocket)", () => {
-    it("runs mock simulator on 3500ms interval and cleans up on disconnect", () => {
+    it("keeps mock driver disconnected without emitting fabricated telemetry events", () => {
       vi.useFakeTimers();
       const client = new UnifiedRealtimeClient("mock");
       const events: Array<{ vehicleId: number; speed: number }> = [];
@@ -760,22 +760,13 @@ describe("Domain 3 — Dashboard, Live Tracking, GeoCache & Realtime WS", () => 
       const unsubStatus = client.subscribeStatus((s) => statuses.push(s));
 
       client.connect("", "");
-      expect(client.getStatus()).toBe("connected");
+      expect(client.getStatus()).toBe("disconnected");
 
-      vi.advanceTimersByTime(3500);
-      expect(events).toHaveLength(1);
-      expect(events[0].vehicleId).toBe(502);
-
-      vi.advanceTimersByTime(3500);
-      expect(events).toHaveLength(2);
-      expect(events[1].vehicleId).toBe(501);
+      vi.advanceTimersByTime(10_500);
+      expect(events).toHaveLength(0);
+      expect(statuses).toEqual(["connecting", "disconnected"]);
 
       client.disconnect();
-      expect(client.getStatus()).toBe("disconnected");
-      vi.advanceTimersByTime(7000);
-      expect(events).toHaveLength(2);
-      expect(statuses).toEqual(["connecting", "connected", "disconnected"]);
-
       unsubEvent();
       unsubStatus();
     });
@@ -910,8 +901,26 @@ describe("Domain 3 — Dashboard, Live Tracking, GeoCache & Realtime WS", () => 
     });
 
     it("isolates throwing event/status subscribers", () => {
-      vi.useFakeTimers();
-      const client = new UnifiedRealtimeClient("mock");
+      const sockets: Array<{
+        onopen: (() => void) | null;
+        onmessage: ((e: { data: string }) => void) | null;
+        onclose: (() => void) | null;
+        close: ReturnType<typeof vi.fn>;
+      }> = [];
+      class FakeWebSocket {
+        onopen: (() => void) | null = null;
+        onmessage: ((e: { data: string }) => void) | null = null;
+        onclose: (() => void) | null = null;
+        close = vi.fn(() => {
+          this.onclose?.();
+        });
+        constructor() {
+          sockets.push(this);
+        }
+      }
+      vi.stubGlobal("WebSocket", FakeWebSocket);
+
+      const client = new UnifiedRealtimeClient("rust");
       const okStatuses: RealtimeConnectionStatus[] = [];
 
       client.subscribeStatus(() => {
@@ -925,8 +934,11 @@ describe("Domain 3 — Dashboard, Live Tracking, GeoCache & Realtime WS", () => 
       const okEvents: number[] = [];
       client.subscribe("device.location", (e) => okEvents.push(e.vehicleId));
 
-      client.connect("", "");
-      vi.advanceTimersByTime(3500);
+      client.connect("ws://localhost:8080/ws", "tok");
+      sockets[0].onopen?.();
+      sockets[0].onmessage?.({
+        data: JSON.stringify({ event: "device.location", payload: { vehicleId: 502 } }),
+      });
       expect(okStatuses).toEqual(["connecting", "connected"]);
       expect(okEvents).toEqual([502]);
       client.disconnect();

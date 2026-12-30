@@ -38,10 +38,7 @@ interface WaypointItem {
 }
 
 export function RoutePlannerTab() {
-  const [waypoints, setWaypoints] = useState<WaypointItem[]>([
-    { key: "wp-1", label: "Birgunj Dry Port, Parsa", coord: { lat: 27.0104, lng: 84.8777 } },
-    { key: "wp-2", label: "Kalanki, Kathmandu", coord: { lat: 27.6939, lng: 85.2818 } },
-  ]);
+  const [waypoints, setWaypoints] = useState<WaypointItem[]>([]);
   const [searchText, setSearchText] = useState("");
   const [searchHits, setSearchHits] = useState<OsmSearchPlace[]>([]);
   const [weightTons, setWeightTons] = useState<number>(18);
@@ -135,6 +132,13 @@ export function RoutePlannerTab() {
         <Col xs={24} lg={10}>
           <Card size="small" title="Multi-Stop Route & Truck Profile">
             <Space direction="vertical" size={10} style={{ width: "100%" }}>
+              {waypoints.length < 2 && (
+                <Alert
+                  type="info"
+                  showIcon
+                  message="Search and add at least 2 locations via OpenStreetMap to calculate a live road route."
+                />
+              )}
               <Row gutter={8}>
                 <Col span={18}>
                   <AutoComplete

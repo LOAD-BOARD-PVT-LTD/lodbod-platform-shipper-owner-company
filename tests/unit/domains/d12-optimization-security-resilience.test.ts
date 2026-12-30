@@ -193,6 +193,19 @@ describe("D12 — Security, Resilience, Query Cache, Observability, i18n & Archi
       });
       expect(badProd.valid).toBe(false);
       expect(badProd.warnings.length).toBeGreaterThanOrEqual(3);
+
+      const mockProd = validateRuntimeEnv({
+        NODE_ENV: "production",
+        BACKEND_DRIVER: "mock",
+        SESSION_COOKIE_SECRET: secretVal,
+      });
+      expect(mockProd.valid).toBe(false);
+      expect(mockProd.warnings.some((w) => w.includes("not allowed in production"))).toBe(true);
+
+      const unsetDriver = validateRuntimeEnv({
+        NODE_ENV: "test",
+      });
+      expect(unsetDriver.driver).toBe("rust");
     });
 
     it("sanitizes error messages in production, redacts tokens, and cleans up global listeners", () => {

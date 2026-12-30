@@ -560,10 +560,10 @@ describe("Domain 2 — BFF Proxy, Postman Registry (472 Routes), Security & Adap
   });
 
   describe("Factory, RustRestAdapter, LegacyRestAdapter, MockRestAdapter, Health & bffClient", () => {
-    it("getActiveBackendDriver & getRestAdapter select drivers safely and fall back to mock", () => {
+    it("getActiveBackendDriver & getRestAdapter default to rust and block mock in production", () => {
       delete process.env.BACKEND_DRIVER;
-      expect(getActiveBackendDriver()).toBe("mock");
-      expect(getRestAdapter().driver).toBe("mock");
+      expect(getActiveBackendDriver()).toBe("rust");
+      expect(getRestAdapter().driver).toBe("rust");
 
       process.env.BACKEND_DRIVER = "  RUST ";
       expect(getActiveBackendDriver()).toBe("rust");
@@ -574,8 +574,17 @@ describe("Domain 2 — BFF Proxy, Postman Registry (472 Routes), Security & Adap
       expect(getRestAdapter().driver).toBe("legacy");
 
       process.env.BACKEND_DRIVER = "unknown-driver";
-      expect(getActiveBackendDriver()).toBe("mock");
+      expect(getActiveBackendDriver()).toBe("rust");
       expect(getRestAdapter("rust").driver).toBe("rust");
+
+      process.env.BACKEND_DRIVER = "mock";
+      expect(getActiveBackendDriver()).toBe("mock");
+      expect(getRestAdapter("mock").driver).toBe("mock");
+
+      vi.stubEnv("NODE_ENV", "production");
+      expect(getActiveBackendDriver()).toBe("rust");
+      expect(() => getRestAdapter("mock")).toThrow(/disabled in production/i);
+      vi.unstubAllEnvs();
     });
 
     it("RustRestAdapter enforces Postman allowlist, normalizes all error shapes, and unwraps statusCode envelopes", async () => {

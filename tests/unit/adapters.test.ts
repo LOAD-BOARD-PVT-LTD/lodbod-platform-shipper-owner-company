@@ -282,9 +282,39 @@ describe("Backend adapters, realtime client & compact session store", () => {
   });
 
   describe("UnifiedRealtimeClient", () => {
-    it("supports subscribe, unsubscribe, error isolation, and mock simulator disconnect", () => {
+    it("keeps mock driver disconnected without emitting fake GPS events and isolates subscribers on rust WebSocket", () => {
       vi.useFakeTimers();
-      const client = new UnifiedRealtimeClient("mock");
+      const mockClient = new UnifiedRealtimeClient("mock");
+      const mockReceived: number[] = [];
+      mockClient.subscribe("device.location", (loc) => {
+        mockReceived.push(loc.vehicleId);
+      });
+      mockClient.connect("", "");
+      expect(mockClient.getStatus()).toBe("disconnected");
+      vi.advanceTimersByTime(7000);
+      expect(mockReceived).toHaveLength(0);
+      mockClient.disconnect();
+
+      const sockets: Array<{
+        onopen: (() => void) | null;
+        onmessage: ((e: { data: string }) => void) | null;
+        onclose: (() => void) | null;
+        close: ReturnType<typeof vi.fn>;
+      }> = [];
+      class FakeWs {
+        onopen: (() => void) | null = null;
+        onmessage: ((e: { data: string }) => void) | null = null;
+        onclose: (() => void) | null = null;
+        close = vi.fn(() => {
+          this.onclose?.();
+        });
+        constructor() {
+          sockets.push(this);
+        }
+      }
+      vi.stubGlobal("WebSocket", FakeWs);
+
+      const client = new UnifiedRealtimeClient("rust");
       const received: number[] = [];
 
       const unsubGood = client.subscribe("device.location", (loc) => {
@@ -294,17 +324,20 @@ describe("Backend adapters, realtime client & compact session store", () => {
         throw new Error("subscriber failure");
       });
 
-      client.connect("", "");
-      vi.advanceTimersByTime(3500);
-      expect(received).toHaveLength(1);
+      client.connect("ws://localhost:8080/ws", "tok");
+      sockets[0].onopen?.();
+      sockets[0].onmessage?.({
+        data: JSON.stringify({ event: "device.location", payload: { vehicleId: 77 } }),
+      });
+      expect(received).toEqual([77]);
 
       unsubGood();
-      vi.advanceTimersByTime(3500);
-      expect(received).toHaveLength(1);
+      sockets[0].onmessage?.({
+        data: JSON.stringify({ event: "device.location", payload: { vehicleId: 88 } }),
+      });
+      expect(received).toEqual([77]);
 
       client.disconnect();
-      vi.advanceTimersByTime(7000);
-      expect(received).toHaveLength(1);
     });
 
     it("connects via native WebSocket in rust mode and disconnects cleanly", () => {

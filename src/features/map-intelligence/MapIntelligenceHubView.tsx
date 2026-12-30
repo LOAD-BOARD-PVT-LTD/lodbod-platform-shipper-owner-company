@@ -9,7 +9,7 @@ import {
   ShopOutlined,
   SwapOutlined,
 } from "@ant-design/icons";
-import { Badge, Tabs, Tag } from "antd";
+import { Badge, Tabs } from "antd";
 import type { MarketplaceLoad, MarketplaceTruck } from "@/core/geo/types";
 import { useRealtimeTracking } from "@/features/live-tracking/hooks/useRealtimeTracking";
 import PageHeader from "@/features/shared/components/PageHeader";
@@ -22,67 +22,11 @@ import { LocationAnalyticsTab } from "./tabs/LocationAnalyticsTab";
 import { NearbyServicesTab } from "./tabs/NearbyServicesTab";
 import { RoutePlannerTab } from "./tabs/RoutePlannerTab";
 
-const FALLBACK_DEMO_LOADS: MarketplaceLoad[] = [
-  {
-    id: 9001,
-    code: "LD-BRG-KTM-01",
-    pickup: { lat: 27.0104, lng: 84.8777 },
-    pickupLabel: "Birgunj Dry Port",
-    delivery: { lat: 27.6939, lng: 85.2818 },
-    deliveryLabel: "Kalanki, Kathmandu",
-    weightTons: 18,
-    vehicleTypeName: "10-Wheeler",
-    cargoType: "Construction Materials",
-    offerPriceNpr: 68000,
-    status: "CREATED",
-  },
-  {
-    id: 9002,
-    code: "LD-KTM-BRG-02",
-    pickup: { lat: 27.6881, lng: 85.2529 },
-    pickupLabel: "Satungal, Kathmandu",
-    delivery: { lat: 27.0112, lng: 84.8788 },
-    deliveryLabel: "Birgunj ICD",
-    weightTons: 14,
-    vehicleTypeName: "10-Wheeler",
-    cargoType: "Consumer Goods",
-    offerPriceNpr: 42000,
-    status: "BIDDING_IN_PROGRESS",
-  },
-  {
-    id: 9003,
-    code: "LD-HTD-KTM-03",
-    pickup: { lat: 27.4284, lng: 85.0322 },
-    pickupLabel: "Hetauda Industrial Area",
-    delivery: { lat: 27.671, lng: 85.3074 },
-    deliveryLabel: "Lalitpur, Bagmati",
-    weightTons: 12,
-    vehicleTypeName: "Container Truck",
-    cargoType: "Industrial Cement",
-    offerPriceNpr: 39000,
-    status: "CREATED",
-  },
-  {
-    id: 9004,
-    code: "LD-NRG-PKR-04",
-    pickup: { lat: 27.7024, lng: 84.4272 },
-    pickupLabel: "Narayanghat, Chitwan",
-    delivery: { lat: 28.2096, lng: 83.9856 },
-    deliveryLabel: "Pokhara Industrial Estate",
-    weightTons: 10,
-    vehicleTypeName: "10-Wheeler",
-    cargoType: "Food & Beverage",
-    offerPriceNpr: 46000,
-    status: "CREATED",
-  },
-];
-
 function parseCoordPair(
   raw: Record<string, unknown>,
   latKeys: string[],
-  lngKeys: string[],
-  fallback: { lat: number; lng: number }
-): { lat: number; lng: number } {
+  lngKeys: string[]
+): { lat: number; lng: number } | null {
   for (const lk of latKeys) {
     for (const gk of lngKeys) {
       const lat = Number(raw[lk]);
@@ -92,7 +36,7 @@ function parseCoordPair(
       }
     }
   }
-  return fallback;
+  return null;
 }
 
 function normalizeOrdersToLoads(rawData: unknown): MarketplaceLoad[] {
@@ -105,35 +49,37 @@ function normalizeOrdersToLoads(rawData: unknown): MarketplaceLoad[] {
     const pickup = parseCoordPair(
       { ...r, ...pickupObj },
       ["lat", "latitude", "pickupLat", "pickup_lat"],
-      ["lng", "longitude", "pickupLng", "pickup_lng"],
-      { lat: 27.0104 + (i % 4) * 0.14, lng: 84.8777 + (i % 3) * 0.12 }
+      ["lng", "longitude", "pickupLng", "pickup_lng"]
     );
     const delivery = parseCoordPair(
       { ...r, ...deliveryObj },
       ["lat", "latitude", "deliveryLat", "delivery_lat"],
-      ["lng", "longitude", "deliveryLng", "delivery_lng"],
-      { lat: 27.6939 - (i % 3) * 0.08, lng: 85.2818 - (i % 4) * 0.09 }
+      ["lng", "longitude", "deliveryLng", "delivery_lng"]
     );
-    const id = Number(r.orderId ?? r.id ?? r.requestId ?? i + 1);
+    if (!pickup || !delivery) continue;
+
+    const id = Number(r.orderId ?? r.id ?? r.requestId ?? 0);
+    if (!Number.isFinite(id) || id <= 0) continue;
+
     out.push({
-      id: Number.isFinite(id) ? id : i + 1,
+      id,
       code: String(r.orderCode ?? r.needNumber ?? r.requestNumber ?? `ORD-${id}`),
       pickup,
       pickupLabel: String(
-        pickupObj.locationName ?? r.pickupLocationName ?? r.pickupAddress ?? "Birgunj Hub"
+        pickupObj.locationName ?? r.pickupLocationName ?? r.pickupAddress ?? "—"
       ),
       delivery,
       deliveryLabel: String(
-        deliveryObj.locationName ?? r.deliveryLocationName ?? r.deliveryAddress ?? "Kathmandu Hub"
+        deliveryObj.locationName ?? r.deliveryLocationName ?? r.deliveryAddress ?? "—"
       ),
-      weightTons: Math.max(1, Number(r.weight ?? r.totalWeight ?? 12)),
-      vehicleTypeName: String(r.vehicleTypeName ?? r.vehicleType ?? "10-Wheeler"),
+      weightTons: Math.max(0, Number(r.weight ?? r.totalWeight ?? 0)),
+      vehicleTypeName: String(r.vehicleTypeName ?? r.vehicleType ?? "—"),
       cargoType: String(
         Array.isArray(r.materials) && r.materials[0]
           ? r.materials[0]
-          : r.cargoType ?? "General Freight"
+          : r.cargoType ?? "—"
       ),
-      offerPriceNpr: Number(r.offerPrice ?? r.bestBidPrice ?? r.estimatedFare ?? 45000),
+      offerPriceNpr: Math.max(0, Number(r.offerPrice ?? r.bestBidPrice ?? r.estimatedFare ?? 0)),
       status: String(r.status ?? "CREATED"),
     });
   }
@@ -142,8 +88,8 @@ function normalizeOrdersToLoads(rawData: unknown): MarketplaceLoad[] {
 
 export function MapIntelligenceHubView() {
   const { vehicles, connectionState } = useRealtimeTracking({ autoFetchSnapshot: true });
-  const [loads, setLoads] = useState<MarketplaceLoad[]>(FALLBACK_DEMO_LOADS);
-  const [usingFallbackLoads, setUsingFallbackLoads] = useState(true);
+  const [loads, setLoads] = useState<MarketplaceLoad[]>([]);
+  const [loadingLoads, setLoadingLoads] = useState(true);
 
   useEffect(() => {
     let active = true;
@@ -151,14 +97,19 @@ export function MapIntelligenceHubView() {
       query: { page: 1, limit: 50, status: "created,bidding_in_progress" },
     })
       .then((res) => {
-        if (!active || !res.success || !res.data) return;
-        const parsed = normalizeOrdersToLoads(res.data);
-        if (parsed.length > 0) {
-          setLoads(parsed);
-          setUsingFallbackLoads(false);
+        if (!active) return;
+        if (res.success && res.data) {
+          setLoads(normalizeOrdersToLoads(res.data));
+        } else {
+          setLoads([]);
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (active) setLoads([]);
+      })
+      .finally(() => {
+        if (active) setLoadingLoads(false);
+      });
     return () => {
       active = false;
     };
@@ -172,8 +123,8 @@ export function MapIntelligenceHubView() {
         driverName: v.driverName ?? undefined,
         lat: v.latitude,
         lng: v.longitude,
-        capacityTons: 18,
-        vehicleTypeName: v.vehicleTypeName ?? "10-Wheeler",
+        capacityTons: 0,
+        vehicleTypeName: v.vehicleTypeName ?? "—",
         status: v.status,
         heading: v.heading ?? 0,
         speedKmh: v.speed,
@@ -195,9 +146,14 @@ export function MapIntelligenceHubView() {
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <Badge
               status={connectionState === "connected" ? "success" : "warning"}
-              text={connectionState === "connected" ? "Live GPS Connected" : "Snapshot Mode"}
+              text={
+                loadingLoads
+                  ? "Loading Live Loads..."
+                  : connectionState === "connected"
+                  ? "Live GPS Connected"
+                  : "Snapshot Mode"
+              }
             />
-            {usingFallbackLoads && <Tag color="blue">Sample Corridor Loads</Tag>}
           </div>
         }
       />

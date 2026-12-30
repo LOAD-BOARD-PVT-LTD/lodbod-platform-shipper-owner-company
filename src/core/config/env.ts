@@ -20,14 +20,20 @@ export function validateRuntimeEnv(
   env: Record<string, string | undefined> = process.env
 ): RuntimeEnvValidationResult {
   const warnings: string[] = [];
-  const rawDriver = (env.BACKEND_DRIVER || "mock").toLowerCase().trim();
+  const rawDriver = (env.BACKEND_DRIVER || "").toLowerCase().trim();
   const validDrivers = new Set<RuntimeBackendDriver>(["mock", "legacy", "rust"]);
 
-  let driver: RuntimeBackendDriver = "mock";
-  if (validDrivers.has(rawDriver as RuntimeBackendDriver)) {
+  let driver: RuntimeBackendDriver = "rust";
+  if (!rawDriver) {
+    driver = "rust";
+  } else if (validDrivers.has(rawDriver as RuntimeBackendDriver)) {
     driver = rawDriver as RuntimeBackendDriver;
   } else {
-    warnings.push(`Unknown BACKEND_DRIVER "${rawDriver}"; defaulting to "mock".`);
+    warnings.push(`Unknown BACKEND_DRIVER "${rawDriver}"; defaulting to "rust".`);
+  }
+
+  if (env.NODE_ENV === "production" && driver === "mock") {
+    warnings.push("BACKEND_DRIVER=mock is not allowed in production.");
   }
 
   if (driver === "rust" && !isValidHttpUrl(env.RUST_API_BASE_URL)) {

@@ -190,6 +190,23 @@ describe("D13 — Map & Location Intelligence System", () => {
     expect(intel.advisories.length).toBeGreaterThan(0);
   });
 
+  it("never returns curated fake POIs when Overpass fails in rust mode", async () => {
+    process.env.BACKEND_DRIVER = "rust";
+    const providers = getGeoProviders();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("Service Unavailable", { status: 503 }))
+    );
+
+    const pois = await providers.pois.searchNearby({
+      lat: 27.6939,
+      lng: 85.2818,
+      radiusMeters: 15_000,
+      categories: ["fuel", "parking"],
+    });
+    expect(pois).toEqual([]);
+  });
+
   it("handles live OSRM alternatives/steps, Overpass POIs, and Open-Meteo rainfall alerts in rust mode", async () => {
     process.env.BACKEND_DRIVER = "rust";
     const providers = getGeoProviders();

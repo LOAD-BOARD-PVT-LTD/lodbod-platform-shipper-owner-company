@@ -108,8 +108,7 @@ interface SavedLocationOption {
   lng: number;
 }
 
-const DEFAULT_PICKUP: GeoCoordinate = { lat: 27.0104, lng: 84.8777 };
-const DEFAULT_DELIVERY: GeoCoordinate = { lat: 27.6939, lng: 85.2818 };
+const DEFAULT_MAP_CENTER: GeoCoordinate = { lat: 27.7172, lng: 85.324 };
 
 function parseLocationOptions(raw: unknown, idField: "pickupLocationId" | "deliveryLocationId"): SavedLocationOption[] {
   const list = unwrapList<Record<string, unknown>>(raw, ["items", "data", "locations"]);
@@ -134,15 +133,16 @@ function parseLocationOptions(raw: unknown, idField: "pickupLocationId" | "deliv
 
     const locObj = (item.location ?? {}) as Record<string, unknown>;
     const coords = Array.isArray(locObj.coordinates) ? locObj.coordinates : [];
-    const lat = Number(coords[0] ?? DEFAULT_PICKUP.lat);
-    const lng = Number(coords[1] ?? DEFAULT_PICKUP.lng);
+    const lat = Number(coords[0]);
+    const lng = Number(coords[1]);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) continue;
 
     out.push({
       id,
       label,
       streetAddress: street || label,
-      lat: Number.isFinite(lat) ? lat : DEFAULT_PICKUP.lat,
-      lng: Number.isFinite(lng) ? lng : DEFAULT_PICKUP.lng,
+      lat,
+      lng,
     });
   }
   return out;
@@ -198,8 +198,9 @@ export function OrderCreateWizard({
   );
 
   // Step 1: Shipment Details + Pickup + Delivery + Vehicle Type Selection
-  const [pickupLocation, setPickupLocation] = useState("Birgunj Dry Port, Parsa");
-  const [pickupCoord, setPickupCoord] = useState<GeoCoordinate>(DEFAULT_PICKUP);
+  const [pickupLocation, setPickupLocation] = useState("");
+  const [pickupCoord, setPickupCoord] = useState<GeoCoordinate>(DEFAULT_MAP_CENTER);
+  const [pickupSelected, setPickupSelected] = useState(false);
   const [pickupDate, setPickupDate] = useState<string | null>(
     dayjs().add(1, "day").format("YYYY-MM-DD")
   );
@@ -208,13 +209,14 @@ export function OrderCreateWizard({
   const [pickupContactName, setPickupContactName] = useState("");
   const [pickupContactNumber, setPickupContactNumber] = useState("");
 
-  const [shipmentMaterials, setShipmentMaterials] = useState<string[]>(["Construction Materials"]);
-  const [shipmentNature, setShipmentNature] = useState<string[]>(["Stackable"]);
-  const [totalWeight, setTotalWeight] = useState<number>(18);
+  const [shipmentMaterials, setShipmentMaterials] = useState<string[]>([]);
+  const [shipmentNature, setShipmentNature] = useState<string[]>([]);
+  const [totalWeight, setTotalWeight] = useState<number>(0);
   const [unitId, setUnitId] = useState<number>(initialUnits[0]?.unitId ?? 1);
 
-  const [deliveryLocation, setDeliveryLocation] = useState("Kalanki, Kathmandu");
-  const [deliveryCoord, setDeliveryCoord] = useState<GeoCoordinate>(DEFAULT_DELIVERY);
+  const [deliveryLocation, setDeliveryLocation] = useState("");
+  const [deliveryCoord, setDeliveryCoord] = useState<GeoCoordinate>(DEFAULT_MAP_CENTER);
+  const [deliverySelected, setDeliverySelected] = useState(false);
   const [deliveryDate, setDeliveryDate] = useState<string | null>(
     dayjs().add(2, "day").format("YYYY-MM-DD")
   );
@@ -408,6 +410,7 @@ export function OrderCreateWizard({
               const pCoords = asRec(pLoc.location)?.coordinates;
               if (Array.isArray(pCoords) && pCoords.length >= 2) {
                 setPickupCoord({ lat: Number(pCoords[0]), lng: Number(pCoords[1]) });
+                setPickupSelected(true);
               }
               if (typeof pLoc.date === "string") {
                 setPickupDate(
@@ -434,6 +437,7 @@ export function OrderCreateWizard({
               const dCoords = asRec(dLoc.location)?.coordinates;
               if (Array.isArray(dCoords) && dCoords.length >= 2) {
                 setDeliveryCoord({ lat: Number(dCoords[0]), lng: Number(dCoords[1]) });
+                setDeliverySelected(true);
               }
               if (typeof dLoc.date === "string") {
                 setDeliveryDate(
@@ -555,9 +559,10 @@ export function OrderCreateWizard({
   }, [queryOrderId, action]);
 
   const straightLineKm = useMemo(() => {
+    if (!pickupSelected || !deliverySelected) return 0;
     const meters = haversineMeters(pickupCoord, deliveryCoord);
     return Math.max(1, Math.round(meters / 1000));
-  }, [pickupCoord, deliveryCoord]);
+  }, [pickupSelected, deliverySelected, pickupCoord, deliveryCoord]);
 
   const distanceKm = useMemo(() => {
     if (roadRouteInfo && roadRouteInfo.distanceKm > 0) {
@@ -566,10 +571,14 @@ export function OrderCreateWizard({
     return straightLineKm;
   }, [roadRouteInfo, straightLineKm]);
 
-  // Fetch accurate OSRM driving route via shared cache whenever rounded coordinates or weight change
-  const routeCoordKey = `${pickupCoord.lat.toFixed(5)},${pickupCoord.lng.toFixed(5)}|${deliveryCoord.lat.toFixed(5)},${deliveryCoord.lng.toFixed(5)}|${Math.round(totalWeight || 10)}`;
+  // Fetch accurate OSRM driving route via shared cache only once both locations are selected
+  const routeCoordKey =
+    pickupSelected && deliverySelected
+      ? `${pickupCoord.lat.toFixed(5)},${pickupCoord.lng.toFixed(5)}|${deliveryCoord.lat.toFixed(5)},${deliveryCoord.lng.toFixed(5)}|${Math.round(totalWeight || 10)}`
+      : "";
 
   useEffect(() => {
+    if (!routeCoordKey) return;
     const controller = new AbortController();
     const [pickupPair, deliveryPair, weightStr] = routeCoordKey.split("|");
     const [pLat, pLng] = pickupPair.split(",").map(Number);
@@ -716,15 +725,16 @@ export function OrderCreateWizard({
   );
 
   const estimatedTotal = useMemo(() => {
-    const specSum = specs.reduce((sum, s) => sum + (Number(s.offerPrice) || 0), 0);
-    return specSum > 0 ? specSum : Math.round(distanceKm * 450);
-  }, [specs, distanceKm]);
+    return specs.reduce((sum, s) => sum + (Number(s.offerPrice) || 0), 0);
+  }, [specs]);
 
   const updatePinCoord = async (target: "pickup" | "delivery", coord: GeoCoordinate) => {
     if (target === "pickup") {
       setPickupCoord(coord);
+      setPickupSelected(true);
     } else {
       setDeliveryCoord(coord);
+      setDeliverySelected(true);
     }
     setResolvingGeo(true);
     try {
@@ -853,7 +863,7 @@ export function OrderCreateWizard({
           weight: w,
           pickupLabour: 0,
           deliveryLabour: 0,
-          offerPrice: Math.round(distanceKm * 450),
+          offerPrice: 0,
           estimatedFare: null,
           remarks: "",
         });
@@ -1114,25 +1124,34 @@ export function OrderCreateWizard({
           : null;
         const singleEst = Number(dataObj.estimatedPrice ?? dataObj.estimatedFare ?? 0);
 
+        let appliedCount = 0;
         setSpecs((prev) =>
           prev.map((s) => {
             const matched = estList?.find(
               (item) => Number(item.vehicleSpecificationId) === s.vehicleSpecificationId
             );
-            const fare = Number(
+            const rawFare = Number(
               matched?.estimatedFare ??
-                (singleEst > 0
-                  ? Math.round(singleEst / Math.max(1, prev.length))
-                  : Math.round(distanceKm * 450))
+                (singleEst > 0 ? Math.round(singleEst / Math.max(1, prev.length)) : 0)
             );
-            return {
-              ...s,
-              estimatedFare: fare,
-              offerPrice: fare,
-            };
+            if (rawFare > 0) {
+              appliedCount += 1;
+              return {
+                ...s,
+                estimatedFare: rawFare,
+                offerPrice: rawFare,
+              };
+            }
+            return s;
           })
         );
-        message.success("Estimated fare applied.");
+        if (appliedCount > 0) {
+          message.success("Estimated fare applied.");
+        } else {
+          message.warning(
+            "Backend did not return an estimated fare for this route. Please enter your offer price manually."
+          );
+        }
       } else {
         message.error(res.error?.message ?? "Failed to calculate estimated fare.");
       }
@@ -1464,7 +1483,10 @@ export function OrderCreateWizard({
                           osmPickupHits.find((l) => l.label === val) ??
                           savedPickupLocations.find((l) => l.label === val);
                         setPickupLocation(val);
-                        if (match) setPickupCoord({ lat: match.lat, lng: match.lng });
+                        if (match) {
+                          setPickupCoord({ lat: match.lat, lng: match.lng });
+                          setPickupSelected(true);
+                        }
                       }}
                       options={pickupOptions}
                       placeholder="Search OpenStreetMap or select saved pickup location"
@@ -1602,7 +1624,10 @@ export function OrderCreateWizard({
                           osmDeliveryHits.find((l) => l.label === val) ??
                           savedDeliveryLocations.find((l) => l.label === val);
                         setDeliveryLocation(val);
-                        if (match) setDeliveryCoord({ lat: match.lat, lng: match.lng });
+                        if (match) {
+                          setDeliveryCoord({ lat: match.lat, lng: match.lng });
+                          setDeliverySelected(true);
+                        }
                       }}
                       options={deliveryOptions}
                       placeholder="Search OpenStreetMap or select saved delivery location"
@@ -1963,9 +1988,11 @@ export function OrderCreateWizard({
                     const coord = { lat: hit.lat, lng: hit.lng };
                     if (mapModalTarget === "pickup") {
                       setPickupCoord(coord);
+                      setPickupSelected(true);
                       setPickupLocation(hit.label);
                     } else {
                       setDeliveryCoord(coord);
+                      setDeliverySelected(true);
                       setDeliveryLocation(hit.label);
                     }
                     setRecentPlaces(
@@ -2009,8 +2036,10 @@ export function OrderCreateWizard({
                   if (!Number.isFinite(num) || !mapModalTarget) return;
                   if (mapModalTarget === "pickup") {
                     setPickupCoord((prev) => ({ ...prev, lat: num }));
+                    setPickupSelected(true);
                   } else {
                     setDeliveryCoord((prev) => ({ ...prev, lat: num }));
+                    setDeliverySelected(true);
                   }
                 }}
               />
@@ -2029,8 +2058,10 @@ export function OrderCreateWizard({
                   if (!Number.isFinite(num) || !mapModalTarget) return;
                   if (mapModalTarget === "pickup") {
                     setPickupCoord((prev) => ({ ...prev, lng: num }));
+                    setPickupSelected(true);
                   } else {
                     setDeliveryCoord((prev) => ({ ...prev, lng: num }));
+                    setDeliverySelected(true);
                   }
                 }}
               />
@@ -2085,9 +2116,11 @@ export function OrderCreateWizard({
                     if (!mapModalTarget) return;
                     if (mapModalTarget === "pickup") {
                       setPickupCoord({ lat: sp.lat, lng: sp.lng });
+                      setPickupSelected(true);
                       setPickupLocation(sp.label);
                     } else {
                       setDeliveryCoord({ lat: sp.lat, lng: sp.lng });
+                      setDeliverySelected(true);
                       setDeliveryLocation(sp.label);
                     }
                   }}
@@ -2103,9 +2136,11 @@ export function OrderCreateWizard({
                     if (!mapModalTarget) return;
                     if (mapModalTarget === "pickup") {
                       setPickupCoord({ lat: rp.lat, lng: rp.lng });
+                      setPickupSelected(true);
                       setPickupLocation(rp.label);
                     } else {
                       setDeliveryCoord({ lat: rp.lat, lng: rp.lng });
+                      setDeliverySelected(true);
                       setDeliveryLocation(rp.label);
                     }
                   }}
@@ -2117,11 +2152,13 @@ export function OrderCreateWizard({
           )}
 
           <Space wrap>
-            <Tag color="blue">
-              {roadRouteInfo
-                ? `${roadRouteInfo.source === "osrm" ? "Road" : "Est. Road"}: ${roadRouteInfo.distanceKm} km · ~${roadRouteInfo.durationText}`
-                : `Estimated Distance: ~${distanceKm} km`}
-            </Tag>
+            {(roadRouteInfo || distanceKm > 0) && (
+              <Tag color="blue">
+                {roadRouteInfo
+                  ? `${roadRouteInfo.source === "osrm" ? "Road" : "Est. Road"}: ${roadRouteInfo.distanceKm} km · ~${roadRouteInfo.durationText}`
+                  : `Estimated Distance: ~${distanceKm} km`}
+              </Tag>
+            )}
             {roadRouteInfo?.fuelEstimate && (
               <Tag color="orange">
                 Est. Fuel: {roadRouteInfo.fuelEstimate.litres}L (~NPR{" "}
@@ -2171,28 +2208,36 @@ export function OrderCreateWizard({
           selectedRouteId={selectedRouteId}
           onSelectRouteOption={(opt) => setSelectedRouteId(opt.id)}
           markers={[
-            {
-              id: "pickup",
-              lat: pickupCoord.lat,
-              lng: pickupCoord.lng,
-              title: "Pickup Location",
-              subtitle: pickupLocation,
-              color: color.SUCCESS,
-              draggable: true,
-              pinLabel: "P",
-            },
-            {
-              id: "delivery",
-              lat: deliveryCoord.lat,
-              lng: deliveryCoord.lng,
-              title: "Delivery Location",
-              subtitle: deliveryLocation,
-              color: color.PRIMARY,
-              draggable: true,
-              pinLabel: "D",
-            },
+            ...(pickupSelected
+              ? [
+                  {
+                    id: "pickup",
+                    lat: pickupCoord.lat,
+                    lng: pickupCoord.lng,
+                    title: "Pickup Location",
+                    subtitle: pickupLocation,
+                    color: color.SUCCESS,
+                    draggable: true,
+                    pinLabel: "P",
+                  },
+                ]
+              : []),
+            ...(deliverySelected
+              ? [
+                  {
+                    id: "delivery",
+                    lat: deliveryCoord.lat,
+                    lng: deliveryCoord.lng,
+                    title: "Delivery Location",
+                    subtitle: deliveryLocation,
+                    color: color.PRIMARY,
+                    draggable: true,
+                    pinLabel: "D",
+                  },
+                ]
+              : []),
           ]}
-          routePoints={[pickupCoord, deliveryCoord]}
+          routePoints={pickupSelected && deliverySelected ? [pickupCoord, deliveryCoord] : []}
           onMapClick={handleMapClick}
           onMarkerDragEnd={(id, coord) => {
             if (id === "pickup" || id === "delivery") {

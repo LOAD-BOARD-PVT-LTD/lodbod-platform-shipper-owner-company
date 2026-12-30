@@ -533,7 +533,7 @@ describe("Domain 10: Shared Components, Dates, Excel, ReferenceCache, Store, SSR
       const store = useAppStore.getState();
       expect(store.bootstrapped).toBe(false);
       expect(store.userProfile).toBeNull();
-      expect(store.runtimeConfig.backendDriver).toBe("mock");
+      expect(store.runtimeConfig.backendDriver).toBe("rust");
 
       store.hydrateBootstrap({
         userProfile: {

@@ -1,58 +1,74 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { Card, Col, InputNumber, Row, Select, Space, Switch, Table, Tag, Typography } from "antd";
+import { Card, Col, Empty, InputNumber, Row, Select, Space, Switch, Table, Tag, Typography } from "antd";
+import type { GeoCoordinate } from "@/core/contracts/domain";
 import { findBackhaulAndCorridorMatches } from "@/core/geo/matchingEngine";
 import type { BackhaulMatchResult, MarketplaceLoad } from "@/core/geo/types";
 import { color } from "@/core/theme/tokens";
 import MapCanvas from "@/features/shared/components/MapCanvas";
 
-const CORRIDOR_PRESETS = [
-  {
-    key: "ktm-brg",
-    label: "Kathmandu → Birgunj (return loads Birgunj → KTM)",
-    origin: { lat: 27.6939, lng: 85.2818 },
-    destination: { lat: 27.0104, lng: 84.8777 },
-  },
-  {
-    key: "brg-ktm",
-    label: "Birgunj → Kathmandu (return loads KTM → Birgunj)",
-    origin: { lat: 27.0104, lng: 84.8777 },
-    destination: { lat: 27.6939, lng: 85.2818 },
-  },
-  {
-    key: "ktm-pkr",
-    label: "Kathmandu → Pokhara (Prithvi corridor)",
-    origin: { lat: 27.6939, lng: 85.2818 },
-    destination: { lat: 28.2096, lng: 83.9856 },
-  },
-];
+interface DerivedCorridor {
+  key: string;
+  label: string;
+  origin: GeoCoordinate;
+  destination: GeoCoordinate;
+}
 
 export function BackhaulMatchingTab({ loads }: { loads: MarketplaceLoad[] }) {
-  const [presetKey, setPresetKey] = useState("brg-ktm");
+  const corridors = useMemo<DerivedCorridor[]>(() => {
+    const seen = new Set<string>();
+    const out: DerivedCorridor[] = [];
+    for (const l of loads) {
+      const originLabel = l.pickupLabel || `${l.pickup.lat.toFixed(3)}, ${l.pickup.lng.toFixed(3)}`;
+      const destLabel = l.deliveryLabel || `${l.delivery.lat.toFixed(3)}, ${l.delivery.lng.toFixed(3)}`;
+      const key = `${originLabel}->${destLabel}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        key,
+        label: `${originLabel} → ${destLabel}`,
+        origin: l.pickup,
+        destination: l.delivery,
+      });
+    }
+    return out;
+  }, [loads]);
+
+  const [selectedCorridorKey, setSelectedCorridorKey] = useState<string | null>(null);
   const [truckCapacityTons, setTruckCapacityTons] = useState(20);
-  const [vehicleTypeName, setVehicleTypeName] = useState("10-Wheeler");
+  const [vehicleTypeName, setVehicleTypeName] = useState("");
   const [maxDetourKm, setMaxDetourKm] = useState(120);
   const [carrierAvailable, setCarrierAvailable] = useState(true);
   const [selectedLoadId, setSelectedLoadId] = useState<number | null>(null);
 
   const preset =
-    CORRIDOR_PRESETS.find((p) => p.key === presetKey) ?? CORRIDOR_PRESETS[0];
+    corridors.find((p) => p.key === selectedCorridorKey) ?? corridors[0] ?? null;
 
   const matches = useMemo(
     () =>
-      findBackhaulAndCorridorMatches(loads, {
-        currentOrigin: preset.origin,
-        currentDestination: preset.destination,
-        truckCapacityTons,
-        vehicleTypeName,
-        carrierAvailable,
-        maxDetourKm,
-      }),
+      preset
+        ? findBackhaulAndCorridorMatches(loads, {
+            currentOrigin: preset.origin,
+            currentDestination: preset.destination,
+            truckCapacityTons,
+            vehicleTypeName,
+            carrierAvailable,
+            maxDetourKm,
+          })
+        : [],
     [loads, preset, truckCapacityTons, vehicleTypeName, carrierAvailable, maxDetourKm]
   );
 
   const activeMatch = matches.find((m) => m.load.id === selectedLoadId) ?? matches[0] ?? null;
+
+  if (corridors.length === 0 || !preset) {
+    return (
+      <Card size="small">
+        <Empty description="No live freight corridors available for backhaul matching yet." />
+      </Card>
+    );
+  }
 
   return (
     <Space direction="vertical" size={14} style={{ width: "100%" }}>
@@ -64,9 +80,9 @@ export function BackhaulMatchingTab({ loads }: { loads: MarketplaceLoad[] }) {
             </Typography.Text>
             <Select
               style={{ width: "100%" }}
-              value={presetKey}
-              onChange={setPresetKey}
-              options={CORRIDOR_PRESETS.map((p) => ({ label: p.label, value: p.key }))}
+              value={preset.key}
+              onChange={setSelectedCorridorKey}
+              options={corridors.map((p) => ({ label: p.label, value: p.key }))}
             />
           </Col>
           <Col xs={8} md={4}>

@@ -1,7 +1,6 @@
 import React, { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
-import { getActiveBackendDriver } from "@/core/adapters/factory";
 import { getAuthenticatedBffContext } from "@/core/auth/bffSessionHelper";
 import LoginView from "@/features/auth/components/LoginView";
 
@@ -12,8 +11,7 @@ async function LoginBoundary() {
     redirect("/");
   }
 
-  const isMockDriver = getActiveBackendDriver() === "mock";
-  return <LoginView isMockDriver={isMockDriver} />;
+  return <LoginView />;
 }
 
 export default function LoginPage() {

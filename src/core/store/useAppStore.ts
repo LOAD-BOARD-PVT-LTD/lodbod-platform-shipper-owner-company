@@ -42,7 +42,7 @@ interface AppStoreState {
 }
 
 const DEFAULT_RUNTIME_CONFIG: AppRuntimeConfig = {
-  backendDriver: "mock",
+  backendDriver: "rust",
   wsUrl: "",
   tileUrl: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
   maxUploadFiles: 10,

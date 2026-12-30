@@ -31,37 +31,18 @@ import { formatBlockedUntil, validateUsernameValue } from "../utils/validation";
 import AuthSplitLayout from "./AuthSplitLayout";
 import { appMessage as message } from "@/core/theme/feedback";
 
-const DEMO_ACCOUNTS = [
-  { label: "Platform Admin", email: "admin@lodbod.test" },
-  { label: "Shipper", email: "shipper@lodbod.test" },
-  { label: "Vehicle Owner", email: "owner@lodbod.test" },
-  { label: "Staff", email: "staff@lodbod.test" },
-];
-
-export interface LoginViewProps {
-  isMockDriver?: boolean;
-}
-
 function LoginPasswordForm({
   username,
-  initialPassword,
   loading,
   onBack,
   onSubmit,
 }: {
   username: string;
-  initialPassword?: string;
   loading: boolean;
   onBack: () => void;
   onSubmit: (values: { password: string; rememberMe?: boolean }) => Promise<void>;
 }) {
   const [passwordForm] = Form.useForm<{ password: string; rememberMe?: boolean }>();
-
-  React.useEffect(() => {
-    if (initialPassword) {
-      passwordForm.setFieldsValue({ password: initialPassword });
-    }
-  }, [initialPassword, passwordForm]);
 
   return (
     <Form
@@ -145,7 +126,7 @@ function LoginPasswordForm({
   );
 }
 
-export function LoginView({ isMockDriver = false }: LoginViewProps) {
+export function LoginView() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const nextPath = searchParams.get("next");
@@ -154,7 +135,6 @@ export function LoginView({ isMockDriver = false }: LoginViewProps) {
 
   const [step, setStep] = useState<"USERNAME" | "PASSWORD">("USERNAME");
   const [federatedUser, setFederatedUser] = useState<FederateResponse | null>(null);
-  const [prefillPassword, setPrefillPassword] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -286,15 +266,6 @@ export function LoginView({ isMockDriver = false }: LoginViewProps) {
     }
   };
 
-  const handleQuickFillDemo = (email: string) => {
-    usernameForm.setFieldsValue({ username: email });
-    setErrorMsg(null);
-    if (step === "PASSWORD") {
-      setStep("USERNAME");
-      setFederatedUser(null);
-    }
-  };
-
   return (
     <>
       <AuthSplitLayout>
@@ -373,7 +344,6 @@ export function LoginView({ isMockDriver = false }: LoginViewProps) {
         {step === "PASSWORD" && (
           <LoginPasswordForm
             username={federatedUser?.username ?? ""}
-            initialPassword={prefillPassword}
             loading={loading}
             onBack={() => {
               setStep("USERNAME");
@@ -398,37 +368,6 @@ export function LoginView({ isMockDriver = false }: LoginViewProps) {
             Customer Support +977 9766388646
           </Typography.Text>
         </div>
-
-        {isMockDriver && (
-          <Card
-            size="small"
-            style={{
-              marginBottom: 16,
-              backgroundColor: color.LIGHT,
-              borderColor: color.BORDER_GREY,
-              borderRadius: 8,
-            }}
-          >
-            <div style={{ fontSize: 11, fontWeight: 600, color: color.TEXT, marginBottom: 6 }}>
-              LOCAL MOCK DEMO CREDENTIALS (Password: <code>Password123!</code>)
-            </div>
-            <Space size={[6, 6]} wrap>
-              {DEMO_ACCOUNTS.map((acct) => (
-                <Tag
-                  key={acct.email}
-                  color="orange"
-                  style={{ cursor: "pointer", marginInlineEnd: 0 }}
-                  onClick={() => {
-                    handleQuickFillDemo(acct.email);
-                    setPrefillPassword("Password123!");
-                  }}
-                >
-                  {acct.label}: {acct.email}
-                </Tag>
-              ))}
-            </Space>
-          </Card>
-        )}
 
         <Divider style={{ margin: "16px 0" }}>
           <Typography.Text style={{ fontSize: 12, color: color.LIGHT_GRAY }}>

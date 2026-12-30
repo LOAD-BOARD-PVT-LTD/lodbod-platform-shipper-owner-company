@@ -115,17 +115,6 @@ export function TripFormView({ tripId }: { tripId?: string }) {
             material: t.material ?? "",
             estimatedDistanceKm: t.estimatedDistanceKm,
           });
-        } else {
-          form.setFieldsValue({
-            pickupLocation: "Birgunj Dry Port, Parsa",
-            pickupLat: 27.0104,
-            pickupLng: 84.8777,
-            deliveryLocation: "Kalanki, Kathmandu",
-            deliveryLat: 27.6939,
-            deliveryLng: 85.2818,
-            route: "Birgunj Dry Port, Parsa - Kalanki, Kathmandu",
-            estimatedDistanceKm: 135,
-          });
         }
       } finally {
         if (active) setLoading(false);

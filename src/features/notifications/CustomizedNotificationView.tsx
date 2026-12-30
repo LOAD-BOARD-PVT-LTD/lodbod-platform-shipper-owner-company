@@ -178,38 +178,6 @@ const NOTIFICATION_TEMPLATES: Record<
   ],
 };
 
-const SAMPLE_TAG_VALUES: Record<string, string> = {
-  orderCode: "ORD-2026-0902",
-  bidAmount: "NPR 79,500",
-  pickupLocation: "Hetauda Industrial Area",
-  deliveryLocation: "Pokhara Industrial Estate",
-  carrierName: "Narayani Freight Carriers",
-  vehicleNumber: "Ba Pra-01-004-Kha-9104",
-  driverName: "Suman Tamang",
-  driverContact: "9841556677",
-  pickupDate: "2026-12-27",
-  tripCode: "TRP-2026-0702",
-  tripStatus: "en_route",
-  currentLocation: "Mugling Highway",
-  bidId: "7001",
-  offerPrice: "NPR 82,000",
-  weight: "19.5 Ton",
-  limit: "18 Ton",
-  bidStatus: "ACCEPTED",
-  shipperName: "Himalayan Cement",
-  checkpointName: "Thankot Weighbridge",
-  timestamp: "10:42 AM",
-  speed: "74",
-  speedLimit: "65",
-  location: "Naubise",
-  vehicleStatus: "EN_ROUTE",
-  planName: "Gold",
-  expiryDate: "2027-02-28",
-  documentName: "Pollution Certificate",
-  licenseNumber: "03-04-00981234",
-  vehicleOwnerName: "Narayani Freight Carriers",
-};
-
 export function CustomizedNotificationView({
   audience,
 }: {
@@ -333,11 +301,7 @@ export function CustomizedNotificationView({
 
   const currentText = messagesMap[activeTemplate.title] ?? "";
 
-  const renderedPreview = useMemo(() => {
-    return currentText.replace(/\{\{(\w+)\}\}/g, (_, key: string) => {
-      return SAMPLE_TAG_VALUES[key] ?? `{{${key}}}`;
-    });
-  }, [currentText]);
+  const renderedPreview = currentText;
 
   const insertTag = (tag: string) => {
     const next = `${currentText}${currentText.endsWith(" ") || currentText === "" ? "" : " "}{{${tag}}}`;

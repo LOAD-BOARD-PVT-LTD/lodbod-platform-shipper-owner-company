@@ -110,17 +110,17 @@ export function OrderTableEntryView() {
   const [mainRow, setMainRow] = useState<MainTableRow>({
     key: "main-1",
     shipperContact: "",
-    pickupCoordinates: "27.01040, 84.87770",
-    pickupLocation: "Birgunj Dry Port, Parsa",
+    pickupCoordinates: "",
+    pickupLocation: "",
     pickupDate: dayjs().add(1, "day").format("YYYY-MM-DD"),
     pickupStartTime: "08:00",
     pickupEndTime: "11:00",
     pickupContactName: "",
     pickupContactNumber: "",
-    shipmentMaterials: ["Construction Materials"],
-    shipmentNature: ["Stackable"],
-    deliveryCoordinates: "27.69390, 85.28180",
-    deliveryLocation: "Kalanki, Kathmandu",
+    shipmentMaterials: [],
+    shipmentNature: [],
+    deliveryCoordinates: "",
+    deliveryLocation: "",
     deliveryDate: dayjs().add(2, "day").format("YYYY-MM-DD"),
     deliveryStartTime: "10:00",
     deliveryEndTime: "15:00",
@@ -132,16 +132,16 @@ export function OrderTableEntryView() {
     {
       key: "vehicle-1",
       vehicleType: "",
-      weight: 18,
+      weight: 0,
       pickupLabour: 0,
       deliveryLabour: 0,
       remarks: "",
-      offerPrice: 65000,
+      offerPrice: 0,
     },
   ]);
 
   const [mapTarget, setMapTarget] = useState<"pickup" | "delivery" | null>(null);
-  const [mapCoord, setMapCoord] = useState<GeoCoordinate>({ lat: 27.0104, lng: 84.8777 });
+  const [mapCoord, setMapCoord] = useState<GeoCoordinate>({ lat: 27.7172, lng: 85.324 });
   const [mapSearchQuery, setMapSearchQuery] = useState("");
   const [osmMapHits, setOsmMapHits] = useState<OsmSearchPlace[]>([]);
   const [recentPlaces, setRecentPlaces] = useState<RecentSearchItem[]>(() => loadRecentSearches());
@@ -242,19 +242,20 @@ export function OrderTableEntryView() {
     setVehicleRows((prev) => prev.map((r, i) => (i === idx ? { ...r, [field]: value } : r)));
   };
 
-  const parseCoord = (raw: string, fallback: GeoCoordinate): GeoCoordinate => {
+  const parseCoordStrict = (raw: string): GeoCoordinate | null => {
     const parts = raw.split(",").map((p) => parseFloat(p.trim()));
     if (parts.length >= 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1])) {
       return { lat: parts[0], lng: parts[1] };
     }
-    return fallback;
+    return null;
   };
 
   const openMapFor = (target: "pickup" | "delivery") => {
+    const neutral: GeoCoordinate = { lat: 27.7172, lng: 85.324 };
     const coord =
       target === "pickup"
-        ? parseCoord(mainRow.pickupCoordinates, { lat: 27.0104, lng: 84.8777 })
-        : parseCoord(mainRow.deliveryCoordinates, { lat: 27.6939, lng: 85.2818 });
+        ? parseCoordStrict(mainRow.pickupCoordinates) ?? neutral
+        : parseCoordStrict(mainRow.deliveryCoordinates) ?? neutral;
     setMapCoord(coord);
     setMapTarget(target);
   };
@@ -288,14 +289,8 @@ export function OrderTableEntryView() {
     await applyCoordForTarget(mapTarget, coord);
   };
 
-  const pickupParsedCoord = parseCoord(mainRow.pickupCoordinates, {
-    lat: 27.0104,
-    lng: 84.8777,
-  });
-  const deliveryParsedCoord = parseCoord(mainRow.deliveryCoordinates, {
-    lat: 27.6939,
-    lng: 85.2818,
-  });
+  const pickupParsedCoord = parseCoordStrict(mainRow.pickupCoordinates);
+  const deliveryParsedCoord = parseCoordStrict(mainRow.deliveryCoordinates);
 
   const handleSubmit = async () => {
     if (!selfShipperRole && !mainRow.shipperContact) {
@@ -903,28 +898,40 @@ export function OrderTableEntryView() {
           height={340}
           fitBounds={false}
           markers={[
-            {
-              id: "pickup",
-              lat: pickupParsedCoord.lat,
-              lng: pickupParsedCoord.lng,
-              title: "Pickup Location",
-              subtitle: mainRow.pickupLocation,
-              color: color.SUCCESS,
-              draggable: true,
-              pinLabel: "P",
-            },
-            {
-              id: "delivery",
-              lat: deliveryParsedCoord.lat,
-              lng: deliveryParsedCoord.lng,
-              title: "Delivery Location",
-              subtitle: mainRow.deliveryLocation,
-              color: color.PRIMARY,
-              draggable: true,
-              pinLabel: "D",
-            },
+            ...(pickupParsedCoord
+              ? [
+                  {
+                    id: "pickup",
+                    lat: pickupParsedCoord.lat,
+                    lng: pickupParsedCoord.lng,
+                    title: "Pickup Location",
+                    subtitle: mainRow.pickupLocation,
+                    color: color.SUCCESS,
+                    draggable: true,
+                    pinLabel: "P",
+                  },
+                ]
+              : []),
+            ...(deliveryParsedCoord
+              ? [
+                  {
+                    id: "delivery",
+                    lat: deliveryParsedCoord.lat,
+                    lng: deliveryParsedCoord.lng,
+                    title: "Delivery Location",
+                    subtitle: mainRow.deliveryLocation,
+                    color: color.PRIMARY,
+                    draggable: true,
+                    pinLabel: "D",
+                  },
+                ]
+              : []),
           ]}
-          routePoints={[pickupParsedCoord, deliveryParsedCoord]}
+          routePoints={
+            pickupParsedCoord && deliveryParsedCoord
+              ? [pickupParsedCoord, deliveryParsedCoord]
+              : []
+          }
           onMapClick={handleSelectOnMap}
           onMarkerDragEnd={(id, coord) => {
             if (id === "pickup" || id === "delivery") {

@@ -127,6 +127,9 @@ export function NearbyServicesTab() {
               size="small"
               rowKey="id"
               pagination={{ pageSize: 7 }}
+              locale={{
+                emptyText: "No nearby OpenStreetMap facilities found for selected filters.",
+              }}
               dataSource={pois}
               columns={[
                 {
@@ -136,7 +139,7 @@ export function NearbyServicesTab() {
                       <Typography.Text strong>{r.name}</Typography.Text>
                       <div style={{ fontSize: 11, color: color.CONTENT }}>
                         <Tag style={{ marginRight: 4 }}>{r.category.replace("_", " ")}</Tag>
-                        {r.source === "overpass" ? "OSM Live" : "Curated"}
+                        OSM Live
                       </div>
                     </div>
                   ),

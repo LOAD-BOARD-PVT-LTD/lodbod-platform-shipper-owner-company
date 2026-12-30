@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { CheckCircleOutlined } from "@ant-design/icons";
 import { Button, Card, Col, Row, Space, Statistic, Table, Tag, Typography } from "antd";
 import type { VehicleLocationPoint } from "@/core/contracts/domain";
@@ -9,21 +9,64 @@ import type { GeofenceZone, TelemetryAssessment } from "@/core/geo/types";
 import { color } from "@/core/theme/tokens";
 import { appMessage as message } from "@/core/theme/feedback";
 import MapCanvas from "@/features/shared/components/MapCanvas";
+import { bffProxy } from "@/features/shared/utils/bffClient";
+import { unwrapList } from "@/features/shared/utils/dataUtils";
 
-const DEFAULT_ZONES: GeofenceZone[] = [
-  { id: "zone-brg-icd", kind: "PICKUP", name: "Birgunj Dry Port ICD", lat: 27.0104, lng: 84.8777, radiusMeters: 1500 },
-  { id: "zone-ktm-kalanki", kind: "DELIVERY", name: "Kalanki Freight Hub", lat: 27.6939, lng: 85.2818, radiusMeters: 2000 },
-  { id: "zone-mugling", kind: "CHECKPOINT", name: "Mugling Highway Check", lat: 27.8548, lng: 84.5608, radiusMeters: 1200 },
-];
+function normalizeCheckpointZones(rawData: unknown): GeofenceZone[] {
+  const list = unwrapList<Record<string, unknown>>(rawData, [
+    "checkpoints",
+    "virtualCheckpoints",
+    "items",
+    "data",
+  ]);
+  const out: GeofenceZone[] = [];
+  for (let i = 0; i < list.length; i++) {
+    const r = list[i];
+    const lat = Number(r.lat ?? r.latitude);
+    const lng = Number(r.lng ?? r.lon ?? r.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) continue;
+    const rawKind = String(r.kind ?? r.type ?? "CHECKPOINT").toUpperCase();
+    const kind: GeofenceZone["kind"] =
+      rawKind === "PICKUP" || rawKind === "DELIVERY" ? rawKind : "CHECKPOINT";
+    out.push({
+      id: String(r.virtualCheckpointId ?? r.checkpointId ?? r.id ?? i + 1),
+      kind,
+      name: String(r.name ?? r.checkpointName ?? r.title ?? `Checkpoint #${i + 1}`),
+      lat,
+      lng,
+      radiusMeters: Math.max(50, Number(r.radiusMeters ?? r.radius ?? 500)),
+    });
+  }
+  return out;
+}
 
 export function GeofenceTelemetryTab({
   vehicles,
-  zones = DEFAULT_ZONES,
+  zones: zonesProp,
 }: {
   vehicles: VehicleLocationPoint[];
   zones?: GeofenceZone[];
 }) {
   const [verifiedIds, setVerifiedIds] = useState<number[]>([]);
+  const [fetchedZones, setFetchedZones] = useState<GeofenceZone[]>([]);
+
+  useEffect(() => {
+    if (zonesProp !== undefined) return;
+    let active = true;
+    bffProxy<unknown>("vehicle/virtual-checkpoint", { query: { page: 1, limit: 100 } })
+      .then((res) => {
+        if (!active || !res.success || !res.data) return;
+        setFetchedZones(normalizeCheckpointZones(res.data));
+      })
+      .catch(() => {
+        if (active) setFetchedZones([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [zonesProp]);
+
+  const zones = zonesProp ?? fetchedZones;
 
   const assessments = useMemo<TelemetryAssessment[]>(
     () =>
@@ -36,12 +79,7 @@ export function GeofenceTelemetryTab({
           timestamp: v.lastUpdated ?? new Date().toISOString(),
           accuracyMeters: (v as { accuracy?: number }).accuracy ?? 12,
           zones,
-          plannedRoute: [
-            { lat: 27.0104, lng: 84.8777 },
-            { lat: 27.4284, lng: 85.0322 },
-            { lat: 27.6939, lng: 85.2818 },
-          ],
-          destination: { lat: 27.6939, lng: 85.2818 },
+          plannedRoute: [],
         })
       ),
     [vehicles, zones]
@@ -91,11 +129,7 @@ export function GeofenceTelemetryTab({
                 lng: z.lng,
                 radiusMeters: z.radiusMeters,
               }))}
-              routePoints={[
-                { lat: 27.0104, lng: 84.8777 },
-                { lat: 27.4284, lng: 85.0322 },
-                { lat: 27.6939, lng: 85.2818 },
-              ]}
+              routePoints={[]}
               showRouteTruck={false}
             />
           </Card>

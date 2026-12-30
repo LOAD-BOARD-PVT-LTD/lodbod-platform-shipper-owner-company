@@ -134,7 +134,14 @@ export function makeGeoKey(lat: number, lng: number): string {
 }
 
 function getBackendDriver(): string {
-  return (process.env.BACKEND_DRIVER || "mock").toLowerCase();
+  const raw = (process.env.BACKEND_DRIVER || "").toLowerCase().trim();
+  if (raw === "mock" && process.env.NODE_ENV !== "production") {
+    return "mock";
+  }
+  if (raw === "legacy") {
+    return "legacy";
+  }
+  return "rust";
 }
 
 function haversineMetersLocal(a: GeoCoordinate, b: GeoCoordinate): number {
@@ -545,10 +552,10 @@ export class NominatimGeocodingProvider implements GeocodingProvider {
         return hits;
       }
     } catch {
-      // Fallback below
+      return [];
     }
 
-    return searchMock().map((h, idx) => ({ ...h, placeId: `hub-${idx}`, type: "hub" }));
+    return [];
   }
 }
 
@@ -988,10 +995,10 @@ export class OverpassPoiProvider implements PoiProvider {
         }
       }
     } catch {
-      // Fallback below
+      return [];
     }
 
-    return getCuratedFallback();
+    return [];
   }
 }
 
@@ -1120,20 +1127,20 @@ export class OpenMeteoRoadIntelProvider implements RoadIntelProvider {
 
       const result: RoadIntelResult = {
         weather,
-        advisories: [...rainAlerts, ...advisories],
+        advisories: rainAlerts,
         source: "live",
         disclaimer:
-          "Weather is fetched live from Open-Meteo. Bridge, axle-load, and closure notes are curated advisories — verify with Department of Roads before heavy dispatch.",
+          "Weather and active precipitation alerts are fetched live from Open-Meteo. Verify official bridge, axle-load, and closure notices with Department of Roads before heavy dispatch.",
       };
       geoIntelCache.set(cacheKey, result);
       return result;
     } catch {
       return {
         weather: buildFallbackWeather(),
-        advisories,
+        advisories: [],
         source: "fallback",
         disclaimer:
-          "Live weather was unreachable; displaying curated Nepal freight corridor advisories only.",
+          "Live weather telemetry was unreachable. Verify official Department of Roads advisories before dispatch.",
       };
     }
   }
