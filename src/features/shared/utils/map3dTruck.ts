@@ -2,6 +2,21 @@ import type { GeoCoordinate } from "@/core/contracts/domain";
 import type { LogisticsPoiCategory } from "@/core/geo/types";
 import { haversineMeters } from "./geoMath";
 
+export const ONLINE_3D_ASSETS = {
+  truck: "https://img.icons8.com/3d-fluency/94/truck.png",
+  poi: {
+    fuel: "https://img.icons8.com/3d-fluency/94/gas-station.png",
+    parking: "https://img.icons8.com/3d-fluency/94/parking.png",
+    workshop: "https://img.icons8.com/3d-fluency/94/wrench.png",
+    weighbridge: "https://img.icons8.com/3d-fluency/94/scales.png",
+    rest_area: "https://img.icons8.com/3d-fluency/94/place-marker.png",
+    restaurant: "https://img.icons8.com/3d-fluency/94/restaurant.png",
+    lodging: "https://img.icons8.com/3d-fluency/94/place-marker.png",
+    warehouse: "https://img.icons8.com/3d-fluency/94/delivery.png",
+    loading: "https://img.icons8.com/3d-fluency/94/delivery.png",
+  } satisfies Record<LogisticsPoiCategory, string>,
+} as const;
+
 export interface DirectionalArrowPoint {
   lat: number;
   lng: number;
@@ -128,74 +143,47 @@ export function sampleDirectionalArrows(
 }
 
 /**
- * Crisp 3D-shaded isometric top-down freight truck SVG facing compass `bearingDeg`
- * (0 deg = North / straight up). Pure inline SVG keeps bundle weight negligible on Workers.
+ * Realistic glossy online 3D truck marker (Icons8 3D Fluency) inside a directional GPS
+ * compass halo rotated to `bearingDeg`, flipping cleanly East/West and falling back to an
+ * inline SVG truck if the CDN cannot be reached.
  */
 export function build3DTruckMarkerHtml({
   bearingDeg,
   primaryColor = "#2563EB",
   status,
   label,
-  size = 54,
+  size = 58,
 }: Truck3DMarkerOptions): string {
-  const safeBearing = Number.isFinite(bearingDeg) ? Math.round(bearingDeg) : 0;
+  const normalized = ((Number.isFinite(bearingDeg) ? Math.round(bearingDeg) : 0) % 360 + 360) % 360;
+  const flipX = normalized > 180 ? -1 : 1;
   const isMoving =
     status === "EN_ROUTE" || status === "JOURNEY_STARTED" || status === "ACTIVE" || !status;
   const accent = escapeHtml(primaryColor);
   const safeLabel = label ? escapeHtml(label) : "";
-  const pulseRing = isMoving
-    ? `<circle cx="32" cy="32" r="24" fill="${accent}" fill-opacity="0.14" stroke="${accent}" stroke-opacity="0.45" stroke-width="1.5"/>`
-    : "";
+  const imgSize = Math.round(size * 0.66);
 
   return `<div style="position:relative;width:${size}px;height:${size}px;display:flex;align-items:center;justify-content:center;pointer-events:auto;">
-  <svg width="${size}" height="${size}" viewBox="0 0 64 64" style="transform:rotate(${safeBearing}deg);filter:drop-shadow(2px 6px 5px rgba(15,23,42,0.38));overflow:visible;">
-    ${pulseRing}
-    <g>
-      <!-- Ground contact shadow (offset for 3D elevation) -->
-      <rect x="22" y="13" width="22" height="42" rx="4" fill="rgba(15,23,42,0.34)" transform="translate(2.5,3)"/>
-      <!-- Wheels (rear dual axle + front steering axle) -->
-      <rect x="18" y="42" width="4" height="8" rx="1.5" fill="#0F172A"/>
-      <rect x="42" y="42" width="4" height="8" rx="1.5" fill="#0F172A"/>
-      <rect x="18" y="30" width="4" height="7" rx="1.5" fill="#0F172A"/>
-      <rect x="42" y="30" width="4" height="7" rx="1.5" fill="#0F172A"/>
-      <rect x="19" y="14" width="3.5" height="6.5" rx="1.5" fill="#0F172A"/>
-      <rect x="41.5" y="14" width="3.5" height="6.5" rx="1.5" fill="#0F172A"/>
-      <!-- 3D Cargo Trailer body & beveled side walls -->
-      <rect x="20.5" y="24" width="23" height="29" rx="2.5" fill="#CBD5E1" stroke="#475569" stroke-width="0.8"/>
-      <rect x="22" y="25" width="20" height="26.5" rx="1.8" fill="#F8FAFC"/>
-      <rect x="23" y="26" width="18" height="24.5" rx="1.2" fill="#FFFFFF"/>
-      <!-- Cargo roof structural ribs (3D bevel highlights) -->
-      <line x1="23.5" y1="31" x2="40.5" y2="31" stroke="#E2E8F0" stroke-width="1.2"/>
-      <line x1="23.5" y1="36.5" x2="40.5" y2="36.5" stroke="#E2E8F0" stroke-width="1.2"/>
-      <line x1="23.5" y1="42" x2="40.5" y2="42" stroke="#E2E8F0" stroke-width="1.2"/>
-      <line x1="23.5" y1="47" x2="40.5" y2="47" stroke="#E2E8F0" stroke-width="1.2"/>
-      <!-- Branded side racing stripe on trailer roof -->
-      <rect x="29.5" y="26.5" width="5" height="23.5" rx="1" fill="${accent}" fill-opacity="0.88"/>
-      <!-- Fifth-wheel hitch gap -->
-      <rect x="26" y="21.5" width="12" height="3" fill="#334155"/>
-      <!-- 3D Truck Cab -->
-      <rect x="21.5" y="9" width="21" height="14" rx="4" fill="${accent}" stroke="#0F172A" stroke-opacity="0.35" stroke-width="0.8"/>
-      <!-- Cab roof bevel highlight -->
-      <rect x="24" y="13.5" width="16" height="7.5" rx="2" fill="#FFFFFF" fill-opacity="0.22"/>
-      <!-- Windshield (glass gradient effect) -->
-      <path d="M23.5 13 C23.5 10.7 25.5 10.3 32 10.3 C38.5 10.3 40.5 10.7 40.5 13 L39.5 15 L24.5 15 Z" fill="#0F172A"/>
-      <path d="M25.5 11.4 L32 11.2 L30 14 L25 14 Z" fill="#38BDF8" fill-opacity="0.55"/>
-      <!-- Side mirrors -->
-      <rect x="18" y="12.5" width="3" height="2" rx="0.8" fill="#1E293B"/>
-      <rect x="43" y="12.5" width="3" height="2" rx="0.8" fill="#1E293B"/>
-      <!-- LED Headlights & subtle beams -->
-      <rect x="23" y="8.2" width="4" height="1.6" rx="0.6" fill="#FEF08A"/>
-      <rect x="37" y="8.2" width="4" height="1.6" rx="0.6" fill="#FEF08A"/>
-      <polygon points="23,8 27,8 29,2 21,2" fill="rgba(254,240,138,0.28)"/>
-      <polygon points="37,8 41,8 43,2 35,2" fill="rgba(254,240,138,0.28)"/>
-      <!-- Rear brake lights -->
-      <rect x="22.5" y="51.8" width="3.5" height="1.4" rx="0.5" fill="#EF4444"/>
-      <rect x="38" y="51.8" width="3.5" height="1.4" rx="0.5" fill="#EF4444"/>
-    </g>
+  <svg width="${size}" height="${size}" viewBox="0 0 64 64" style="position:absolute;inset:0;transform:rotate(${normalized}deg);overflow:visible;pointer-events:none;">
+    <circle cx="32" cy="32" r="24" fill="${isMoving ? accent : "#64748B"}" fill-opacity="0.16" stroke="${accent}" stroke-width="2" stroke-opacity="${isMoving ? "0.75" : "0.45"}"/>
+    <path d="M32 1 L38 11 L32 8.5 L26 11 Z" fill="${accent}" stroke="#FFFFFF" stroke-width="1"/>
   </svg>
+  <div style="position:relative;width:${imgSize + 8}px;height:${imgSize + 8}px;border-radius:50%;background:radial-gradient(circle at 35% 30%, #FFFFFF 0%, #F1F5F9 78%, #E2E8F0 100%);border:2px solid #FFFFFF;box-shadow:0 5px 14px rgba(15,23,42,0.34);display:flex;align-items:center;justify-content:center;">
+    <img
+      src="${ONLINE_3D_ASSETS.truck}"
+      alt="3D Freight Truck"
+      width="${imgSize}"
+      height="${imgSize}"
+      draggable="false"
+      style="width:${imgSize}px;height:${imgSize}px;object-fit:contain;transform:scaleX(${flipX});filter:drop-shadow(0 2px 3px rgba(15,23,42,0.28));"
+      onerror="this.style.display='none';if(this.nextElementSibling){this.nextElementSibling.style.display='block';}"
+    />
+    <svg width="${Math.round(imgSize * 0.72)}" height="${Math.round(imgSize * 0.72)}" viewBox="0 0 24 24" style="display:none;fill:${accent};">
+      <path d="M3 6h11v9H3V6zm12 3h3l3 3.5V15h-6V9zm-9 8a2 2 0 1 1 0 4 2 2 0 0 1 0-4zm12 0a2 2 0 1 1 0 4 2 2 0 0 1 0-4z"/>
+    </svg>
+  </div>
   ${
     safeLabel
-      ? `<div style="position:absolute;bottom:-14px;left:50%;transform:translateX(-50%);background:#0F172A;color:#FFFFFF;font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;white-space:nowrap;border:1px solid rgba(255,255,255,0.65);box-shadow:0 2px 5px rgba(15,23,42,0.3);line-height:14px;">${safeLabel}</div>`
+      ? `<div style="position:absolute;bottom:-14px;left:50%;transform:translateX(-50%);background:#0F172A;color:#FFFFFF;font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;white-space:nowrap;border:1px solid rgba(255,255,255,0.72);box-shadow:0 2px 5px rgba(15,23,42,0.3);line-height:14px;">${safeLabel}</div>`
       : ""
   }
 </div>`;
@@ -217,10 +205,18 @@ export function buildDirectionalArrowHtml(
 export function buildLocationPinHtml(bgColor: string, label?: string): string {
   const safeColor = escapeHtml(bgColor);
   const safeLabel = label ? escapeHtml(label) : "";
-  return `<div style="position:relative;width:32px;height:38px;filter:drop-shadow(0 3px 5px rgba(15,23,42,0.38));">
+  const gradId = `pin-gloss-${safeColor.replace(/[^a-zA-Z0-9]/g, "")}`;
+  return `<div style="position:relative;width:32px;height:38px;filter:drop-shadow(0 4px 6px rgba(15,23,42,0.4));">
   <svg width="32" height="38" viewBox="0 0 32 38" fill="none">
+    <defs>
+      <radialGradient id="${gradId}" cx="35%" cy="28%" r="70%">
+        <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.45"/>
+        <stop offset="100%" stop-color="#000000" stop-opacity="0.18"/>
+      </radialGradient>
+    </defs>
     <path d="M16 1C7.716 1 1 7.716 1 16C1 26.5 16 37 16 37C16 37 31 26.5 31 16C31 7.716 24.284 1 16 1Z" fill="${safeColor}" stroke="#FFFFFF" stroke-width="2"/>
-    <circle cx="16" cy="15.5" r="7" fill="#FFFFFF" fill-opacity="0.96"/>
+    <path d="M16 1C7.716 1 1 7.716 1 16C1 26.5 16 37 16 37C16 37 31 26.5 31 16C31 7.716 24.284 1 16 1Z" fill="url(#${gradId})"/>
+    <circle cx="16" cy="15.5" r="7.2" fill="#FFFFFF" fill-opacity="0.97"/>
     ${
       safeLabel
         ? `<text x="16" y="19" text-anchor="middle" font-size="10" font-weight="800" fill="${safeColor}" font-family="system-ui,-apple-system,sans-serif">${safeLabel}</text>`
@@ -244,9 +240,13 @@ const POI_STYLE_MAP: Record<LogisticsPoiCategory, { bg: string; glyph: string }>
 
 export function buildPoiMarkerHtml(category: LogisticsPoiCategory, label?: string): string {
   const style = POI_STYLE_MAP[category] ?? { bg: "#334155", glyph: "S" };
+  const iconUrl = ONLINE_3D_ASSETS.poi[category] ?? ONLINE_3D_ASSETS.poi.rest_area;
   const text = escapeHtml(label || style.glyph);
   const fontSize = text.length >= 2 ? 9 : 11;
-  return `<div style="width:26px;height:26px;border-radius:8px;background:${style.bg};border:2px solid #FFFFFF;box-shadow:0 2px 6px rgba(15,23,42,0.34);display:flex;align-items:center;justify-content:center;color:#FFFFFF;font-size:${fontSize}px;font-weight:800;font-family:system-ui,-apple-system,sans-serif;">${text}</div>`;
+  return `<div data-glyph="${text}" style="width:32px;height:32px;border-radius:10px;background:radial-gradient(circle at 30% 25%,#FFFFFF 0%,#F8FAFC 100%);border:2px solid ${style.bg};box-shadow:0 3px 8px rgba(15,23,42,0.3);display:flex;align-items:center;justify-content:center;position:relative;">
+  <img src="${iconUrl}" alt="${text}" width="22" height="22" draggable="false" style="width:22px;height:22px;object-fit:contain;" onerror="this.style.display='none';if(this.nextElementSibling){this.nextElementSibling.style.display='flex';}"/>
+  <span style="display:none;width:100%;height:100%;border-radius:8px;background:${style.bg};color:#FFFFFF;align-items:center;justify-content:center;font-size:${fontSize}px;font-weight:800;font-family:system-ui,-apple-system,sans-serif;">${text}</span>
+</div>`;
 }
 
 export function buildUserGpsMarkerHtml(): string {

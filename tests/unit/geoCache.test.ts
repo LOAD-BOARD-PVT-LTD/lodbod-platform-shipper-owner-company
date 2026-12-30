@@ -279,6 +279,16 @@ describe("geoCache & reverseGeocodeBatch", () => {
     });
     expect(svg).toContain("<svg");
     expect(svg).toContain("rotate(45deg)");
+    expect(svg).toContain("https://img.icons8.com/3d-fluency/94/truck.png");
+    expect(svg).toContain("scaleX(1)");
     expect(svg).toContain("BA-2-KHA &lt;123&gt;");
+
+    const westTruck = build3DTruckMarkerHtml({
+      bearingDeg: 270,
+      primaryColor: "#2563EB",
+      status: "EN_ROUTE",
+    });
+    expect(westTruck).toContain("rotate(270deg)");
+    expect(westTruck).toContain("scaleX(-1)");
   });
 });

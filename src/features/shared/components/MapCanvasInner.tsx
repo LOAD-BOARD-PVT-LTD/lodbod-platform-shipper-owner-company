@@ -107,6 +107,7 @@ export interface MapCanvasInnerProps {
   selectedRouteId?: string;
   showDirectionArrows?: boolean;
   showRouteTruck?: boolean;
+  allowRoutePlayback?: boolean;
   fitBounds?: boolean;
   persistKey?: string;
   onSelectVehicle?: (vehicle: VehicleLocationPoint) => void;
@@ -338,6 +339,7 @@ export default function MapCanvasInner({
   selectedRouteId,
   showDirectionArrows = true,
   showRouteTruck,
+  allowRoutePlayback = true,
   fitBounds,
   persistKey,
   onSelectVehicle,
@@ -360,8 +362,11 @@ export default function MapCanvasInner({
   const shouldAutoRoute =
     (autoRoute ?? true) && routePoints.length >= 2 && routePoints.length <= 10;
   const shouldFitBounds = fitBounds ?? (routePoints.length >= 2 && !onMapClick);
-  const shouldShowRouteTruck =
-    (showRouteTruck ?? true) && routePoints.length >= 2 && vehicles.length === 0;
+  const canShowPlayback =
+    allowRoutePlayback &&
+    (showRouteTruck ?? true) &&
+    routePoints.length >= 2 &&
+    vehicles.length === 0;
 
   const routeKey = useMemo(
     () =>
@@ -438,14 +443,25 @@ export default function MapCanvasInner({
   const displayDurationText = selectedAltOption?.durationText ?? activeRoute?.durationText;
   const displayFuel = selectedAltOption?.fuelEstimate ?? activeRoute?.fuelEstimate;
 
-  const [animTick, setAnimTick] = useState(0);
+  const [playbackActive, setPlaybackActive] = useState(false);
+  const [playbackSpeed, setPlaybackSpeed] = useState<1 | 2>(1);
+  const [playbackProgress, setPlaybackProgress] = useState(0);
+
   useEffect(() => {
-    if (!shouldShowRouteTruck || displayPath.length < 2) return;
+    if (!canShowPlayback || !playbackActive || displayPath.length < 2) return;
     const timer = setInterval(() => {
-      setAnimTick((prev) => prev + 1);
-    }, 180);
+      setPlaybackProgress((prev) => {
+        const next = prev + 0.012 * playbackSpeed;
+        return next >= 0.98 ? 0.04 : next;
+      });
+    }, 120);
     return () => clearInterval(timer);
-  }, [shouldShowRouteTruck, displayPath.length]);
+  }, [canShowPlayback, playbackActive, playbackSpeed, displayPath.length]);
+
+  const stopPlayback = () => {
+    setPlaybackActive(false);
+    setPlaybackProgress(0);
+  };
 
   const directionalArrows = useMemo(() => {
     if (!showDirectionArrows || displayPath.length < 2) return [];
@@ -453,10 +469,10 @@ export default function MapCanvasInner({
   }, [showDirectionArrows, displayPath]);
 
   const animatedTruckPoint = useMemo(() => {
-    if (!shouldShowRouteTruck || displayPath.length < 2) return null;
-    const fraction = 0.08 + ((animTick * 0.014) % 0.84);
-    return interpolatePointAlongPath(displayPath, fraction);
-  }, [shouldShowRouteTruck, displayPath, animTick]);
+    if (!canShowPlayback || !playbackActive || displayPath.length < 2) return null;
+    const clamped = Math.max(0.02, Math.min(0.98, playbackProgress));
+    return interpolatePointAlongPath(displayPath, clamped);
+  }, [canShowPlayback, playbackActive, displayPath, playbackProgress]);
 
   const clusteredVehicles = useMemo(() => {
     if (vehicles.length <= 8 || clusterGridDegrees <= 0) {
@@ -581,6 +597,74 @@ export default function MapCanvasInner({
         </div>
       )}
 
+      {canShowPlayback && displayPath.length >= 2 && (
+        <div
+          className="lodbod-playback-controls"
+          style={{
+            position: "absolute",
+            bottom: 24,
+            right: 10,
+            zIndex: 500,
+            background: "rgba(15, 23, 42, 0.9)",
+            backdropFilter: "blur(6px)",
+            borderRadius: 999,
+            padding: 3,
+            display: "flex",
+            alignItems: "center",
+            gap: 4,
+            boxShadow: "0 4px 12px rgba(15, 23, 42, 0.28)",
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              if (playbackActive) {
+                stopPlayback();
+              } else {
+                setPlaybackProgress((prev) => (prev >= 0.96 ? 0.02 : prev));
+                setPlaybackActive(true);
+              }
+            }}
+            style={{
+              border: "none",
+              borderRadius: 999,
+              padding: "4px 12px",
+              fontSize: 11,
+              fontWeight: 700,
+              cursor: "pointer",
+              background: playbackActive ? "#EF4444" : color.PRIMARY,
+              color: "#FFFFFF",
+              display: "flex",
+              alignItems: "center",
+              gap: 5,
+            }}
+          >
+            <span>{playbackActive ? "⏸ Stop" : "▶ Play Truck"}</span>
+            {playbackActive && (
+              <span style={{ opacity: 0.9 }}>{Math.round(playbackProgress * 100)}%</span>
+            )}
+          </button>
+          {playbackActive && (
+            <button
+              type="button"
+              onClick={() => setPlaybackSpeed((s) => (s === 1 ? 2 : 1))}
+              style={{
+                border: "1px solid rgba(255,255,255,0.28)",
+                borderRadius: 999,
+                padding: "3px 8px",
+                fontSize: 11,
+                fontWeight: 700,
+                cursor: "pointer",
+                background: "transparent",
+                color: "#FFFFFF",
+              }}
+            >
+              {playbackSpeed}x
+            </button>
+          )}
+        </div>
+      )}
+
       <MapContainer
         center={[initialViewport.center.lat, initialViewport.center.lng]}
         zoom={initialViewport.zoom}
@@ -596,7 +680,14 @@ export default function MapCanvasInner({
           fitKey={`${routeKey}:${activeRoute?.source ?? "raw"}`}
         />
         <MapEventBridge
-          onMapClick={onMapClick}
+          onMapClick={
+            onMapClick
+              ? (coord) => {
+                  if (playbackActive) stopPlayback();
+                  onMapClick(coord);
+                }
+              : undefined
+          }
           onBoundsChange={onBoundsChange}
           persistKey={persistKey}
         />
@@ -833,6 +924,7 @@ export default function MapCanvasInner({
               ...(m.draggable && onMarkerDragEnd
                 ? {
                     dragend: (e) => {
+                      if (playbackActive) stopPlayback();
                       const pos = e.target.getLatLng();
                       onMarkerDragEnd(m.id, { lat: pos.lat, lng: pos.lng });
                     },

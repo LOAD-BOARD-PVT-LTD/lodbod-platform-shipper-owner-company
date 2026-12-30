@@ -407,7 +407,9 @@ describe("D13 — Map & Location Intelligence System", () => {
     expect(analytics.topCorridors.length).toBeGreaterThanOrEqual(2);
     expect(analytics.regionalDistribution.length).toBeGreaterThan(0);
 
-    expect(buildPoiMarkerHtml("weighbridge")).toContain("WB");
+    const wbHtml = buildPoiMarkerHtml("weighbridge");
+    expect(wbHtml).toContain("WB");
+    expect(wbHtml).toContain("https://img.icons8.com/3d-fluency/94/scales.png");
     expect(buildUserGpsMarkerHtml()).toContain("#2563EB");
   });
 
