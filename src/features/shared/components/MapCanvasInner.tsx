@@ -39,27 +39,33 @@ import {
 } from "@/features/shared/utils/map3dTruck";
 export { haversineMeters } from "@/features/shared/utils/geoMath";
 
+export const MAP_MAX_ZOOM = 22;
+export const PLAYBACK_SPEEDS = [0.1, 0.25, 0.5, 1, 2, 4] as const;
+
 export const MAP_LAYERS: Record<
   MapLayerId,
-  { id: MapLayerId; label: string; url: string; attribution: string }
+  { id: MapLayerId; label: string; url: string; attribution: string; maxNativeZoom: number }
 > = {
   osm: {
     id: "osm",
     label: "Map",
     url: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+    maxNativeZoom: 19,
   },
   satellite: {
     id: "satellite",
     label: "Satellite",
     url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
     attribution: "Tiles &copy; Esri World Imagery",
+    maxNativeZoom: 19,
   },
   terrain: {
     id: "terrain",
     label: "Terrain",
     url: "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png",
     attribution: "&copy; OpenTopoMap (CC-BY-SA)",
+    maxNativeZoom: 17,
   },
 };
 
@@ -145,13 +151,14 @@ function create3DTruckIcon(opts: {
   label?: string;
   size?: number;
 }) {
-  const size = opts.size ?? 54;
+  const size = opts.size ?? 78;
+  const height = Math.round(size * (142 / 260)) + 12;
   return L.divIcon({
     className: "lodbod-3d-truck",
-    iconSize: [size, size],
-    iconAnchor: [size / 2, size / 2],
-    popupAnchor: [0, -(size / 2)],
-    html: build3DTruckMarkerHtml(opts),
+    iconSize: [size, height],
+    iconAnchor: [size / 2, Math.round(height * 0.56)],
+    popupAnchor: [0, -Math.round(height * 0.52)],
+    html: build3DTruckMarkerHtml({ ...opts, size }),
   });
 }
 
@@ -246,7 +253,7 @@ function MapViewportController({
       if (fitBoundsEnabled && routePath.length >= 2) {
         const bounds = L.latLngBounds(routePath.map((p) => [p.lat, p.lng] as [number, number]));
         if (bounds.isValid()) {
-          map.fitBounds(bounds, { padding: [44, 44], maxZoom: 14, animate: false });
+          map.fitBounds(bounds, { padding: [44, 44], maxZoom: 18, animate: false });
         }
       }
     };
@@ -271,7 +278,7 @@ function MapViewportController({
       lastFitKeyRef.current = fitKey;
       const bounds = L.latLngBounds(routePath.map((p) => [p.lat, p.lng] as [number, number]));
       if (bounds.isValid()) {
-        map.fitBounds(bounds, { padding: [44, 44], maxZoom: 14, animate: true });
+        map.fitBounds(bounds, { padding: [44, 44], maxZoom: 18, animate: true });
       }
       return;
     }
@@ -282,6 +289,36 @@ function MapViewportController({
       map.setView([center.lat, center.lng], zoom, { animate: true });
     }
   }, [map, center.lat, center.lng, zoom, routePath, fitBoundsEnabled, fitKey]);
+
+  return null;
+}
+
+function PlaybackCameraController({
+  truckPoint,
+  followActive,
+  zoomTarget,
+  zoomRequestNonce,
+}: {
+  truckPoint: { lat: number; lng: number } | null;
+  followActive: boolean;
+  zoomTarget: GeoCoordinate | null;
+  zoomRequestNonce: number;
+}) {
+  const map = useMap();
+  const lastZoomNonceRef = useRef(0);
+
+  useEffect(() => {
+    if (zoomRequestNonce > 0 && zoomRequestNonce !== lastZoomNonceRef.current && zoomTarget) {
+      lastZoomNonceRef.current = zoomRequestNonce;
+      map.setView([zoomTarget.lat, zoomTarget.lng], 19, { animate: true });
+    }
+  }, [map, zoomRequestNonce, zoomTarget]);
+
+  useEffect(() => {
+    if (followActive && truckPoint) {
+      map.panTo([truckPoint.lat, truckPoint.lng], { animate: true, duration: 0.18 });
+    }
+  }, [map, followActive, truckPoint]);
 
   return null;
 }
@@ -309,7 +346,7 @@ function readPersistedViewport(persistKey?: string): { center: GeoCoordinate; zo
     ) {
       return {
         center: { lat: parsed.lat!, lng: parsed.lng! },
-        zoom: Math.min(18, Math.max(4, parsed.zoom!)),
+        zoom: Math.min(MAP_MAX_ZOOM, Math.max(4, parsed.zoom!)),
       };
     }
   } catch {
@@ -444,17 +481,22 @@ export default function MapCanvasInner({
   const displayFuel = selectedAltOption?.fuelEstimate ?? activeRoute?.fuelEstimate;
 
   const [playbackActive, setPlaybackActive] = useState(false);
-  const [playbackSpeed, setPlaybackSpeed] = useState<1 | 2>(1);
+  const [speedIndex, setSpeedIndex] = useState<number>(2); // default 0.5x for smooth tracking
   const [playbackProgress, setPlaybackProgress] = useState(0);
+  const [followTruck, setFollowTruck] = useState(true);
+  const [zoomRequestNonce, setZoomRequestNonce] = useState(0);
+
+  const playbackSpeed = PLAYBACK_SPEEDS[speedIndex] ?? 0.5;
+  const hasPlaybackTruck = canShowPlayback && (playbackActive || playbackProgress > 0) && displayPath.length >= 2;
 
   useEffect(() => {
     if (!canShowPlayback || !playbackActive || displayPath.length < 2) return;
     const timer = setInterval(() => {
       setPlaybackProgress((prev) => {
-        const next = prev + 0.012 * playbackSpeed;
-        return next >= 0.98 ? 0.04 : next;
+        const next = prev + 0.0018 * playbackSpeed;
+        return next >= 0.99 ? 0.01 : next;
       });
-    }, 120);
+    }, 60);
     return () => clearInterval(timer);
   }, [canShowPlayback, playbackActive, playbackSpeed, displayPath.length]);
 
@@ -469,10 +511,10 @@ export default function MapCanvasInner({
   }, [showDirectionArrows, displayPath]);
 
   const animatedTruckPoint = useMemo(() => {
-    if (!canShowPlayback || !playbackActive || displayPath.length < 2) return null;
-    const clamped = Math.max(0.02, Math.min(0.98, playbackProgress));
+    if (!hasPlaybackTruck) return null;
+    const clamped = Math.max(0.01, Math.min(0.99, playbackProgress));
     return interpolatePointAlongPath(displayPath, clamped);
-  }, [canShowPlayback, playbackActive, displayPath, playbackProgress]);
+  }, [hasPlaybackTruck, displayPath, playbackProgress]);
 
   const clusteredVehicles = useMemo(() => {
     if (vehicles.length <= 8 || clusterGridDegrees <= 0) {
@@ -605,73 +647,208 @@ export default function MapCanvasInner({
             bottom: 24,
             right: 10,
             zIndex: 500,
-            background: "rgba(15, 23, 42, 0.9)",
+            background: "rgba(15, 23, 42, 0.92)",
             backdropFilter: "blur(6px)",
             borderRadius: 999,
-            padding: 3,
+            padding: "3px 4px",
             display: "flex",
             alignItems: "center",
             gap: 4,
-            boxShadow: "0 4px 12px rgba(15, 23, 42, 0.28)",
+            boxShadow: "0 4px 14px rgba(15, 23, 42, 0.34)",
+            flexWrap: "nowrap",
           }}
         >
           <button
             type="button"
+            title={playbackActive ? "Pause playback" : "Play 3D truck along route"}
             onClick={() => {
               if (playbackActive) {
-                stopPlayback();
+                setPlaybackActive(false);
               } else {
-                setPlaybackProgress((prev) => (prev >= 0.96 ? 0.02 : prev));
+                setPlaybackProgress((prev) => (prev >= 0.98 ? 0.01 : Math.max(0.01, prev)));
                 setPlaybackActive(true);
               }
             }}
             style={{
               border: "none",
               borderRadius: 999,
-              padding: "4px 12px",
+              padding: "4px 11px",
               fontSize: 11,
               fontWeight: 700,
               cursor: "pointer",
-              background: playbackActive ? "#EF4444" : color.PRIMARY,
+              background: playbackActive ? "#F59E0B" : color.PRIMARY,
               color: "#FFFFFF",
               display: "flex",
               alignItems: "center",
-              gap: 5,
+              gap: 4,
+              whiteSpace: "nowrap",
             }}
           >
-            <span>{playbackActive ? "⏸ Stop" : "▶ Play Truck"}</span>
-            {playbackActive && (
-              <span style={{ opacity: 0.9 }}>{Math.round(playbackProgress * 100)}%</span>
+            <span>{playbackActive ? "⏸ Pause" : playbackProgress > 0 ? "▶ Resume" : "▶ Play Truck"}</span>
+            {(playbackActive || playbackProgress > 0) && (
+              <span style={{ opacity: 0.95 }}>{Math.round(playbackProgress * 100)}%</span>
             )}
           </button>
-          {playbackActive && (
-            <button
-              type="button"
-              onClick={() => setPlaybackSpeed((s) => (s === 1 ? 2 : 1))}
-              style={{
-                border: "1px solid rgba(255,255,255,0.28)",
-                borderRadius: 999,
-                padding: "3px 8px",
-                fontSize: 11,
-                fontWeight: 700,
-                cursor: "pointer",
-                background: "transparent",
-                color: "#FFFFFF",
-              }}
-            >
-              {playbackSpeed}x
-            </button>
+
+          {(playbackActive || playbackProgress > 0) && (
+            <>
+              <button
+                type="button"
+                aria-label="Reset playback"
+                title="Reset playback & hide truck"
+                onClick={stopPlayback}
+                style={{
+                  border: "1px solid rgba(255,255,255,0.28)",
+                  borderRadius: 999,
+                  padding: "3px 7px",
+                  fontSize: 11,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                  background: "transparent",
+                  color: "#FFFFFF",
+                }}
+              >
+                ↺
+              </button>
+
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  background: "rgba(255,255,255,0.12)",
+                  borderRadius: 999,
+                  padding: "1px 3px",
+                  gap: 2,
+                }}
+              >
+                <button
+                  type="button"
+                  aria-label="Decrease playback speed"
+                  title="Slower"
+                  disabled={speedIndex <= 0}
+                  onClick={() => setSpeedIndex((i) => Math.max(0, i - 1))}
+                  style={{
+                    border: "none",
+                    borderRadius: 999,
+                    width: 20,
+                    height: 20,
+                    lineHeight: "18px",
+                    fontSize: 13,
+                    fontWeight: 700,
+                    cursor: speedIndex <= 0 ? "not-allowed" : "pointer",
+                    background: "transparent",
+                    color: speedIndex <= 0 ? "rgba(255,255,255,0.35)" : "#FFFFFF",
+                  }}
+                >
+                  −
+                </button>
+                <span
+                  data-testid="playback-speed-label"
+                  style={{
+                    color: "#FFFFFF",
+                    fontSize: 11,
+                    fontWeight: 700,
+                    minWidth: 34,
+                    textAlign: "center",
+                  }}
+                >
+                  {playbackSpeed}x
+                </span>
+                <button
+                  type="button"
+                  aria-label="Increase playback speed"
+                  title="Faster"
+                  disabled={speedIndex >= PLAYBACK_SPEEDS.length - 1}
+                  onClick={() =>
+                    setSpeedIndex((i) => Math.min(PLAYBACK_SPEEDS.length - 1, i + 1))
+                  }
+                  style={{
+                    border: "none",
+                    borderRadius: 999,
+                    width: 20,
+                    height: 20,
+                    lineHeight: "18px",
+                    fontSize: 13,
+                    fontWeight: 700,
+                    cursor:
+                      speedIndex >= PLAYBACK_SPEEDS.length - 1 ? "not-allowed" : "pointer",
+                    background: "transparent",
+                    color:
+                      speedIndex >= PLAYBACK_SPEEDS.length - 1
+                        ? "rgba(255,255,255,0.35)"
+                        : "#FFFFFF",
+                  }}
+                >
+                  +
+                </button>
+              </div>
+
+              <button
+                type="button"
+                aria-label="Follow truck"
+                title="Keep camera following truck"
+                onClick={() => setFollowTruck((f) => !f)}
+                style={{
+                  border: "1px solid rgba(255,255,255,0.28)",
+                  borderRadius: 999,
+                  padding: "3px 8px",
+                  fontSize: 11,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                  background: followTruck ? "#2563EB" : "transparent",
+                  color: "#FFFFFF",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                Follow
+              </button>
+            </>
           )}
+
+          <button
+            type="button"
+            aria-label="Street zoom 19x"
+            title="Zoom to street level (19x) for small movements"
+            onClick={() => setZoomRequestNonce((n) => n + 1)}
+            style={{
+              border: "1px solid rgba(255,255,255,0.28)",
+              borderRadius: 999,
+              padding: "3px 8px",
+              fontSize: 11,
+              fontWeight: 600,
+              cursor: "pointer",
+              background: "transparent",
+              color: "#FFFFFF",
+              whiteSpace: "nowrap",
+            }}
+          >
+            19x
+          </button>
         </div>
       )}
 
       <MapContainer
         center={[initialViewport.center.lat, initialViewport.center.lng]}
         zoom={initialViewport.zoom}
+        maxZoom={MAP_MAX_ZOOM}
+        zoomSnap={0.5}
+        zoomDelta={0.5}
         style={{ width: "100%", height: "100%" }}
         scrollWheelZoom
       >
-        <TileLayer key={layerId} attribution={activeLayer.attribution} url={resolvedTileUrl} />
+        <TileLayer
+          key={layerId}
+          attribution={activeLayer.attribution}
+          url={resolvedTileUrl}
+          maxNativeZoom={activeLayer.maxNativeZoom}
+          maxZoom={MAP_MAX_ZOOM}
+        />
+        <PlaybackCameraController
+          truckPoint={animatedTruckPoint}
+          followActive={playbackActive && followTruck}
+          zoomTarget={animatedTruckPoint ?? displayPath[0] ?? center}
+          zoomRequestNonce={zoomRequestNonce}
+        />
         <MapViewportController
           center={center}
           zoom={zoom}
@@ -797,7 +974,7 @@ export default function MapCanvasInner({
               primaryColor: color.PRIMARY,
               status: "EN_ROUTE",
               label: displayDistanceKm ? `${displayDistanceKm} km` : "Freight",
-              size: 54,
+              size: 84,
             })}
             zIndexOffset={600}
           >
@@ -894,7 +1071,7 @@ export default function MapCanvasInner({
                 primaryColor: pinColor,
                 status: v.status,
                 label: v.vehicleNumber,
-                size: 54,
+                size: 78,
               })}
               zIndexOffset={500}
               eventHandlers={{

@@ -278,8 +278,8 @@ describe("geoCache & reverseGeocodeBatch", () => {
       label: "BA-2-KHA <123>",
     });
     expect(svg).toContain("<svg");
-    expect(svg).toContain("rotate(45deg)");
-    expect(svg).toContain("https://img.icons8.com/3d-fluency/94/truck.png");
+    expect(svg).toContain("rotate(45)");
+    expect(svg).toContain("/images/truck-3d-model.png");
     expect(svg).toContain("scaleX(1)");
     expect(svg).toContain("BA-2-KHA &lt;123&gt;");
 
@@ -288,7 +288,7 @@ describe("geoCache & reverseGeocodeBatch", () => {
       primaryColor: "#2563EB",
       status: "EN_ROUTE",
     });
-    expect(westTruck).toContain("rotate(270deg)");
+    expect(westTruck).toContain("rotate(270)");
     expect(westTruck).toContain("scaleX(-1)");
   });
 });

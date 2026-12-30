@@ -2,8 +2,10 @@ import type { GeoCoordinate } from "@/core/contracts/domain";
 import type { LogisticsPoiCategory } from "@/core/geo/types";
 import { haversineMeters } from "./geoMath";
 
+export const TRUCK_3D_MODEL_SRC = "/images/truck-3d-model.png";
+
 export const ONLINE_3D_ASSETS = {
-  truck: "https://img.icons8.com/3d-fluency/94/truck.png",
+  truck: TRUCK_3D_MODEL_SRC,
   poi: {
     fuel: "https://img.icons8.com/3d-fluency/94/gas-station.png",
     parking: "https://img.icons8.com/3d-fluency/94/parking.png",
@@ -143,16 +145,16 @@ export function sampleDirectionalArrows(
 }
 
 /**
- * Realistic glossy online 3D truck marker (Icons8 3D Fluency) inside a directional GPS
- * compass halo rotated to `bearingDeg`, flipping cleanly East/West and falling back to an
- * inline SVG truck if the CDN cannot be reached.
+ * Photorealistic 3D semi-trailer truck marker (/images/truck-3d-model.png) rendered directly
+ * on the map with ground contact shadow, no cartoon circle badge, East/West mirroring, and a
+ * subtle directional road-compass indicator underneath rotated to exact `bearingDeg`.
  */
 export function build3DTruckMarkerHtml({
   bearingDeg,
   primaryColor = "#2563EB",
   status,
   label,
-  size = 58,
+  size = 78,
 }: Truck3DMarkerOptions): string {
   const normalized = ((Number.isFinite(bearingDeg) ? Math.round(bearingDeg) : 0) % 360 + 360) % 360;
   const flipX = normalized > 180 ? -1 : 1;
@@ -160,30 +162,32 @@ export function build3DTruckMarkerHtml({
     status === "EN_ROUTE" || status === "JOURNEY_STARTED" || status === "ACTIVE" || !status;
   const accent = escapeHtml(primaryColor);
   const safeLabel = label ? escapeHtml(label) : "";
-  const imgSize = Math.round(size * 0.66);
+  const w = Math.max(60, Math.round(size));
+  const h = Math.round(w * (142 / 260));
+  const containerH = h + 12;
 
-  return `<div style="position:relative;width:${size}px;height:${size}px;display:flex;align-items:center;justify-content:center;pointer-events:auto;">
-  <svg width="${size}" height="${size}" viewBox="0 0 64 64" style="position:absolute;inset:0;transform:rotate(${normalized}deg);overflow:visible;pointer-events:none;">
-    <circle cx="32" cy="32" r="24" fill="${isMoving ? accent : "#64748B"}" fill-opacity="0.16" stroke="${accent}" stroke-width="2" stroke-opacity="${isMoving ? "0.75" : "0.45"}"/>
-    <path d="M32 1 L38 11 L32 8.5 L26 11 Z" fill="${accent}" stroke="#FFFFFF" stroke-width="1"/>
+  return `<div style="position:relative;width:${w}px;height:${containerH}px;display:flex;align-items:center;justify-content:center;pointer-events:auto;">
+  <svg width="${w}" height="${containerH}" viewBox="0 0 80 56" style="position:absolute;inset:0;overflow:visible;pointer-events:none;">
+    <g transform="translate(40,31) rotate(${normalized})">
+      <ellipse cx="0" cy="0" rx="22" ry="11" fill="${isMoving ? accent : "#64748B"}" fill-opacity="0.18" stroke="${accent}" stroke-width="1.4" stroke-opacity="${isMoving ? "0.65" : "0.4"}"/>
+      <path d="M0 -18 L5 -9 L0 -11.5 L-5 -9 Z" fill="${accent}" stroke="#FFFFFF" stroke-width="0.9"/>
+    </g>
   </svg>
-  <div style="position:relative;width:${imgSize + 8}px;height:${imgSize + 8}px;border-radius:50%;background:radial-gradient(circle at 35% 30%, #FFFFFF 0%, #F1F5F9 78%, #E2E8F0 100%);border:2px solid #FFFFFF;box-shadow:0 5px 14px rgba(15,23,42,0.34);display:flex;align-items:center;justify-content:center;">
-    <img
-      src="${ONLINE_3D_ASSETS.truck}"
-      alt="3D Freight Truck"
-      width="${imgSize}"
-      height="${imgSize}"
-      draggable="false"
-      style="width:${imgSize}px;height:${imgSize}px;object-fit:contain;transform:scaleX(${flipX});filter:drop-shadow(0 2px 3px rgba(15,23,42,0.28));"
-      onerror="this.style.display='none';if(this.nextElementSibling){this.nextElementSibling.style.display='block';}"
-    />
-    <svg width="${Math.round(imgSize * 0.72)}" height="${Math.round(imgSize * 0.72)}" viewBox="0 0 24 24" style="display:none;fill:${accent};">
-      <path d="M3 6h11v9H3V6zm12 3h3l3 3.5V15h-6V9zm-9 8a2 2 0 1 1 0 4 2 2 0 0 1 0-4zm12 0a2 2 0 1 1 0 4 2 2 0 0 1 0-4z"/>
-    </svg>
-  </div>
+  <img
+    src="${TRUCK_3D_MODEL_SRC}"
+    alt="3D Semi-Trailer Truck"
+    width="${w}"
+    height="${h}"
+    draggable="false"
+    style="position:relative;width:${w}px;height:${h}px;object-fit:contain;transform:scaleX(${flipX});filter:drop-shadow(0 6px 7px rgba(15,23,42,0.52));pointer-events:auto;"
+    onerror="this.style.display='none';if(this.nextElementSibling){this.nextElementSibling.style.display='block';}"
+  />
+  <svg width="36" height="36" viewBox="0 0 24 24" style="display:none;position:relative;fill:${accent};">
+    <path d="M3 6h11v9H3V6zm12 3h3l3 3.5V15h-6V9zm-9 8a2 2 0 1 1 0 4 2 2 0 0 1 0-4zm12 0a2 2 0 1 1 0 4 2 2 0 0 1 0-4z"/>
+  </svg>
   ${
     safeLabel
-      ? `<div style="position:absolute;bottom:-14px;left:50%;transform:translateX(-50%);background:#0F172A;color:#FFFFFF;font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;white-space:nowrap;border:1px solid rgba(255,255,255,0.72);box-shadow:0 2px 5px rgba(15,23,42,0.3);line-height:14px;">${safeLabel}</div>`
+      ? `<div style="position:absolute;bottom:-12px;left:50%;transform:translateX(-50%);background:rgba(15,23,42,0.92);color:#FFFFFF;font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;white-space:nowrap;border:1px solid rgba(255,255,255,0.75);box-shadow:0 2px 5px rgba(15,23,42,0.35);line-height:14px;">${safeLabel}</div>`
       : ""
   }
 </div>`;
